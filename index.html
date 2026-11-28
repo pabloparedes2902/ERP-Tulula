@@ -1087,6 +1087,7 @@ input[type="number"]{-moz-appearance:textfield;appearance:textfield}
         <div class="fr1">
           <div class="fg"><label>Costo de envío (S/)</label><input id="np-env" type="number" placeholder="0" min="0" step="1"></div>
         </div>
+        <div id="np-eg" class="ui-nota" style="display:none;margin:-4px 0 10px;color:var(--gn);font-size:12px"></div>
         <div class="totbar">
           <div><div class="tl">Subtotal prendas</div><div class="tv" id="np-tsub">S/ 0.00</div></div>
           <div><div class="tl">Total pedido</div><div class="tv gn" id="np-ttot">S/ 0.00</div></div>
@@ -32305,8 +32306,7 @@ function _npPtsPintar() {
   if (_npPts.canje) o = '<span style="color:var(--gn);font-weight:600">✓ ' + esc(_npPts.nota) + '</span><button type="button" class="btn bg bs" id="np-pts-quitar">Quitar</button>';
   else {
     if (d >= 500) o += btn(500, 'Usar 500 (−S/ 10)');
-    if (s.super_vip && d >= 1000) o += btn(1000, 'Usar 1 000 (−S/ 20)');
-    if (s.super_vip && d >= 2500) o += btn(2500, 'Usar 2 500 (prenda hasta S/ 100 gratis)');
+    if (d >= 3000) o += btn(3000, 'Usar 3 000 (prenda hasta S/ 100 gratis)');   // CANJE_3000_28NOV (Pablo) · para todos los niveles
   }
   b.style.display = '';
   b.innerHTML = '<div style="background:var(--bg3);border:1px solid var(--bd);border-radius:var(--r);padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px">'
@@ -32318,18 +32318,18 @@ function _npPtsAplicar(p) {
   if (typeof _npCupon === 'object' && _npCupon.aplicado) { toast('Este pedido ya tiene un cupón: los puntos no se combinan con cupones.', 'err'); return; }
   const F = _npCuponFilas(), pr = x => parseFloat(x.querySelector('.np-prec').value) || 0, ca = x => parseFloat(x.querySelector('.np-cant').value) || 1;
   _npPts.previos = F.map(x => [x, x.querySelector('.np-prec').value]);
-  if (p === 2500) {
+  if (p === 3000) {
     const c = F.filter(x => pr(x) > 0 && pr(x) <= 100).sort((a, z) => pr(z) - pr(a))[0];
     if (!c) { toast('Para la prenda gratis tiene que haber una prenda de hasta S/ 100 a precio de lista.', 'err'); return; }
     const u = pr(c), n = ca(c); c.querySelector('.np-prec').value = (Math.round((u - u / n) * 100) / 100).toFixed(2);
-    _npPts.nota = 'Canje 2 500 puntos (prenda de S/ ' + fmt(u) + ' gratis)';
+    _npPts.nota = 'Canje 3 000 puntos (prenda de S/ ' + fmt(u) + ' gratis)';
   } else {
-    const monto = p === 1000 ? 20 : 10, S = F.reduce((t, x) => t + pr(x) * ca(x), 0);
+    const monto = 10, S = F.reduce((t, x) => t + pr(x) * ca(x), 0);
     if (S < 10) { toast('El canje vale en pedidos desde S/ 10 en prendas a precio de lista.', 'err'); return; }
     let resto = monto;
     F.forEach((x, i) => { const baja = i === F.length - 1 ? resto : Math.round(monto * pr(x) * ca(x) / S * 100) / 100; resto = Math.round((resto - baja) * 100) / 100;
       x.querySelector('.np-prec').value = (Math.round((pr(x) - baja / ca(x)) * 100) / 100).toFixed(2); });
-    _npPts.nota = 'Canje ' + (p === 1000 ? '1 000' : '500') + ' puntos (−S/ ' + monto + ')';
+    _npPts.nota = 'Canje 500 puntos (−S/ ' + monto + ')';
   }
   _npPts.canje = p;
   const o = document.getElementById('np-obs'); if (o && o.value.indexOf(_npPts.nota) < 0) o.value = (o.value ? o.value + ' · ' : '') + _npPts.nota;
@@ -33367,6 +33367,24 @@ function _npChatUsar(div, vList, blob, x, a){
   if (f && x.fecha && x.fecha <= hoyLima()) f.value = x.fecha;
   toast('Constancia del chat agregada: revisa monto y forma de pago', 'ok');
 }
+// 28-nov (Pablo) · ENVIO_GRATIS_AVISO_28NOV · el ERP solo AVISA que el pedido cumple envío gratis; la asesora decide y pone el envío.
+// Regla (Configuración › Segmentos): Clienta desde S/ 200, VIP 150, Super VIP 100, Nueva 100. Solo a precio de lista: no con cupón, puntos, Yayitas ni Live.
+let _npEg = { k: '', r: null, t: 0 };
+function _npEgAviso(sub){
+  const b = document.getElementById('np-eg'); if (!b) return;
+  const tel = [...document.querySelectorAll('#np-tels input')].map(i => (i.value || '').replace(/\D/g, '')).find(x => x.length >= 9) || '', dni = ((document.getElementById('np-dnum') || {}).value || '');
+  const k = tel.replace(/\D/g, '').slice(-9) + '|' + dni.trim();
+  if (k !== _npEg.k) { _npEg.k = k; _npEg.r = null; clearTimeout(_npEg.t);
+    if (k.length > 8) _npEg.t = setTimeout(async () => { try { _npEg.r = await _erpRpc('envio_gratis_de', { p_tel: tel, p_dni: dni }); } catch (_) { _npEg.r = null; } try { npCalc(); } catch (_) {} }, 700); }
+  const r = _npEg.r, canal = ((document.getElementById('np-canal') || {}).value || '') + ' ' + ((document.getElementById('np-origen') || {}).value || '');
+  const conDesc = (typeof _npCupon === 'object' && _npCupon.aplicado) || (typeof _npPts === 'object' && _npPts.canje);
+  const yay = [...document.querySelectorAll('#np-prendas .pbox')].some(x => x.querySelector('.np-yayita') && x.querySelector('.np-yayita').checked);
+  if (!r || !(r.umbral > 0) || /live/i.test(canal) || conDesc || yay || sub < r.umbral - 0.005) { b.style.display = 'none'; b.textContent = ''; return; }
+  const seg = { 'SUPER VIP': 'Super VIP', 'VIP': 'VIP', 'CLIENTA': 'Clienta', 'NUEVA': 'Primer pedido' }[r.segmento] || r.segmento;
+  b.style.display = ''; b.textContent = '🚚 Cumple envío gratis (' + seg + ', desde S/ ' + r.umbral + ') si todo va a precio de lista.';
+}
+document.addEventListener('input', ev => { try { if (ev.target && ev.target.closest && ev.target.closest('#np-tels, #np-dnum')) npCalc(); } catch (_) {} });
+document.addEventListener('change', ev => { try { if (ev.target && (ev.target.id === 'np-canal' || ev.target.id === 'np-origen')) npCalc(); } catch (_) {} });
 // ── CÁLCULO ───────────────────────────────────────────────
 function npCalc() {
   let sub = 0;
@@ -33379,6 +33397,7 @@ function npCalc() {
   let pag = 0;
   document.querySelectorAll('#np-pagos .np-pm').forEach(i => pag += parseFloat(i.value) || 0);
   const sal = tot - pag;
+  try { _npEgAviso(sub); } catch (_) {}   // ENVIO_GRATIS_AVISO_28NOV
   document.getElementById('np-tsub').textContent = 'S/ ' + fmt(sub);
   document.getElementById('np-ttot').textContent = 'S/ ' + fmt(tot);
   document.getElementById('np-tpag').textContent = 'S/ ' + fmt(pag);
