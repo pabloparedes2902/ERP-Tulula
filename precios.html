@@ -50,7 +50,8 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--hv)}
 #pop .cap{display:inline-block;min-width:24px;padding:0 6px;border-radius:3px;background:rgba(255,255,255,.5);color:#10101a;font-weight:600;font-variant-numeric:tabular-nums}
 #pop .cap.neg{color:#c81e1e}#pop .dot{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid rgba(255,255,255,.5);vertical-align:middle;margin-right:6px}
 #pop .t{font-size:12px;font-weight:600;color:#ece8e2;padding:6px 8px;background:#16161b}
-td.l{cursor:help}.pc{white-space:nowrap}.cpi{border:0;background:transparent;cursor:pointer;padding:0 0 0 4px;color:var(--mu);vertical-align:-2px;opacity:.55}.cpi:hover{opacity:1;color:var(--ac)}.cpi svg{width:12px;height:12px;display:block}
+#pop .rpb{border-left:3px solid #000!important}#pop .t.rp0{font-weight:500;color:#a29a90;padding-top:4px}
+td.l{cursor:pointer}.pc{white-space:nowrap}.cpi{border:0;background:transparent;cursor:pointer;padding:0 0 0 4px;color:var(--mu);vertical-align:-2px;opacity:.55}.cpi:hover{opacity:1;color:var(--ac)}.cpi svg{width:12px;height:12px;display:block}
 .vac{color:var(--mu)}
 #m{font-size:12px;color:var(--mu);margin-top:6px;min-height:16px}.ok{color:var(--ok)!important}.er{color:var(--rd)!important}
 </style></head><body>
@@ -69,7 +70,7 @@ const SB = 'https://vlilvrxfppppzwyaeviu.supabase.co', ANON = 'eyJhbGciOiJIUzI1N
 const COLS = ['lista', 'lista_x2', 'lista_x3', 'live', 'live_x2', 'promo'];
 const CLS = ['g1 li', 'li', 'li', 'g1 lv', 'lv', 'g1 pr'];
 const TALLAS = ['XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', 'XXL', '3XL', 'XXXL', '4XL', 'U', 'STD', 'UNICA'];
-let F = [], CAT = 'TODAS', ORD = { k: null, asc: true }, ST = {}, ABIERTA = -1;
+let F = [], CAT = 'TODAS', ORD = { k: null, asc: true }, ST = {}, RP = {}, ABIERTA = -1;   // RP · 28-nov: próxima reposición por prenda
 const $ = id => document.getElementById(id);
 const GRUPOS = { lista: ['lista', 'lista_x2', 'lista_x3'], live: ['live', 'live_x2'], promo: ['promo'] };
 const GRUPO = { lista: 'lista', lista_x2: 'lista', lista_x3: 'lista', live: 'live', live_x2: 'live', promo: 'promo' };
@@ -109,17 +110,31 @@ const stLum = hex => { const h = String(hex || '').replace('#', ''); if (h.lengt
 const stTx = c => { const bg = stBg(c); return (bg && stLum(bg) > 150) ? '#10101a' : '#f5f5fa'; };
 const BASEBG = 'rgba(125,130,145,.16)';
 // Stock color × talla de UNA prenda, igual que el bloque STOCK del ERP, solo con las tallas que se fabricaron (las que trae la rpc).
+/* 28-nov-2026 (Pablo) · al costado del stock, la PRÓXIMA REPOSICIÓN: fecha del siguiente lote y solo los colores/tallas que llegan (lo demás en plomo).
+   Sin lote programado: «No hay reposición programada». Fuente: rpc reposicion_chat (lotes de Producción por llegar). */
+const nC = c => String(c || '').toUpperCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+const fDM = f => { const m = String(f || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '/' + m[2] : ''; };
 function detalle(r) {
-  const D = ST[r.diseno] || {}, cols = Object.keys(D).sort();
-  if (!cols.length) return '<div class="t">' + esc(r.diseno) + ' · sin stock registrado</div>';
-  const tl = [...new Set([].concat(...cols.map(c => Object.keys(D[c]))))].sort((x, y) => ordT(x) - ordT(y));
+  const D = ST[r.diseno] || {}, R = RP[r.diseno] || null, RQ = {};
+  const cols = Object.keys(D).sort();
+  if (R) Object.keys(R.q).forEach(c => { const k = cols.find(x => nC(x) === nC(c)); if (!k) cols.push(c); RQ[k || c] = R.q[c]; });
+  if (!cols.length) return '<div class="t">' + esc(r.diseno) + ' · sin stock registrado</div><div class="t rp0">No hay reposición programada</div>';
+  cols.sort((a, b) => (a in D ? 0 : 1) - (b in D ? 0 : 1) || a.localeCompare(b));
+  const tl = [...new Set([].concat(...cols.map(c => Object.keys(D[c] || {}))))].sort((x, y) => ordT(x) - ordT(y));
+  const tr = R ? [...new Set([].concat(...Object.values(RQ).map(o => Object.keys(o))))].sort((x, y) => ordT(x) - ordT(y)) : [];
+  const tR = R ? [...new Set(tl.concat(tr))].sort((x, y) => ordT(x) - ordT(y)) : [];
   const cap = v => '<span class="cap' + (v < 0 ? ' neg' : '') + '">' + v + '</span>';
-  return '<div class="t">' + esc(r.diseno) + '</div><table><tr><th rowspan="2" style="color:#a29a90">Color</th><th class="blk" colspan="' + tl.length + '">Stock</th></tr>'
-    + '<tr>' + tl.map(t => '<th class="tal">' + esc(t) + '</th>').join('') + '</tr>'
-    + cols.map(c => { const bg = stBg(c) || BASEBG, tx = stBg(c) ? stTx(c) : '#ece8e2';
+  const gris = '<td style="background:#26262c;color:#6b7280">–</td>', hoy = new Date().toISOString().slice(0, 10);
+  const tard = R && R.fecha < hoy;
+  return '<div class="t">' + esc(r.diseno) + '</div><table><tr><th rowspan="2" style="color:#a29a90">Color</th>'
+    + (tl.length ? '<th class="blk" colspan="' + tl.length + '">Stock</th>' : '')
+    + (R ? '<th class="blk rpb" colspan="' + tR.length + '" title="Próximo lote de Producción">Llega ' + fDM(R.fecha) + (tard ? ' <span style="color:#f87171">· atrasado</span>' : '') + '</th>' : '') + '</tr>'
+    + '<tr>' + tl.map(t => '<th class="tal">' + esc(t) + '</th>').join('') + tR.map((t, k) => '<th class="tal' + (k ? '' : ' rpb') + '">' + esc(t) + '</th>').join('') + '</tr>'
+    + cols.map(c => { const bg = stBg(c) || BASEBG, tx = stBg(c) ? stTx(c) : '#ece8e2', Dc = D[c] || {}, Rc = RQ[c] || {};
       return '<tr><td class="cl" style="background:' + bg + ';color:' + tx + '"><span class="dot" style="background:' + (stBg(c) || '#666') + '"></span>' + esc(c || 'SIN COLOR') + '</td>'
-        + tl.map(t => D[c][t] == null ? '<td style="background:#26262c;color:#6b7280">–</td>' : '<td style="background:' + bg + '">' + cap(+D[c][t] || 0) + '</td>').join('') + '</tr>'; }).join('')
-    + '</table>';
+        + tl.map(t => Dc[t] == null ? gris : '<td style="background:' + bg + '">' + cap(+Dc[t] || 0) + '</td>').join('')
+        + tR.map((t, k) => (Rc[t] ? '<td style="background:' + bg + '"' : '<td style="background:#26262c;color:#6b7280"') + (k ? '' : ' class="rpb"') + '>' + (Rc[t] ? cap(+Rc[t]) : '–') + '</td>').join('') + '</tr>'; }).join('')
+    + '</table>' + (R ? '' : '<div class="t rp0">No hay reposición programada</div>');
 }
 function verPop(td, r) {
   const p = $('pop'); p.innerHTML = detalle(r); p.style.display = 'block';
@@ -164,6 +179,11 @@ function cargarColores() {   // 23-nov · los tonos editados en el ERP (si la ba
   return fetch(SB + '/rest/v1/rpc/colores_listar_calc', { method: 'POST', headers: H, body: '{}' }).then(r => r.ok ? r.json() : null)
     .then(j => { const m = j && (j.data || j); if (m && typeof m === 'object' && !Array.isArray(m)) COLOR_OVERRIDE = Object.assign({}, COLOR_OVERRIDE, m); }).catch(() => {});
 }
+function cargarRepo() {   // 28-nov · próxima reposición (Producción)
+  return fetch(SB + '/rest/v1/rpc/reposicion_chat', { method: 'POST', headers: H, body: '{}' }).then(r => r.ok ? r.json() : []).then(j => {
+    RP = {}; (Array.isArray(j) ? j : []).forEach(x => { const d = RP[x.diseno] || (RP[x.diseno] = { fecha: x.fecha, q: {} }), c = d.q[x.color] || (d.q[x.color] = {}); c[x.talla] = (c[x.talla] || 0) + (+x.cantidad || 0); });
+  }).catch(() => {});
+}
 function cargarStock() {
   return fetch(SB + '/rest/v1/rpc/stock_chat', { method: 'POST', headers: H, body: '{}' }).then(r => r.ok ? r.json() : []).then(j => {
     ST = {}; (Array.isArray(j) ? j : []).forEach(x => { const d = ST[x.diseno] || (ST[x.diseno] = {}), c = d[x.color] || (d[x.color] = {}); c[x.talla] = (c[x.talla] || 0) + (+x.stock || 0); });
@@ -172,6 +192,6 @@ function cargarStock() {
 }
 fetch(SB + '/rest/v1/rpc/precios_chat', { method: 'POST', headers: H, body: '{}' })
   .then(r => r.ok ? r.json() : Promise.reject(new Error('error ' + r.status)))
-  .then(j => { F = (j || []).map(r => Object.assign(r, { categoria: String(r.categoria || 'OTROS').toUpperCase(), diseno: String(r.diseno || '').toUpperCase(), stock: 0 })); chips(); pintar(); return Promise.all([cargarStock(), cargarColores()]).then(pintar); })
+  .then(j => { F = (j || []).map(r => Object.assign(r, { categoria: String(r.categoria || 'OTROS').toUpperCase(), diseno: String(r.diseno || '').toUpperCase(), stock: 0 })); chips(); pintar(); return Promise.all([cargarStock(), cargarColores(), cargarRepo()]).then(pintar); })
   .catch(e => { $('tb').innerHTML = '<tr><td colspan="7" class="l er">No pude leer los precios del ERP (' + esc(e.message) + ').</td></tr>'; });
 </script></body></html>

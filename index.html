@@ -21432,6 +21432,7 @@ function pExpandFlat(grouped) {
           }
           const _esLinCam = p => /^CAMBIO\s+CAM-/i.test(String((p && p.prenda) || '').trim());   // «CAMBIO CAM-x (diferencia/envío)»: no es prenda
           const _nOc = prendas.filter(p => !_esLinCam(p)).length - _filtradas.filter(p => !_esLinCam(p)).length;
+          try { if (_pestTrabajo) _cliActivasFijar(_nroPed, (_forzarCam && _nOc > 0 && _filtradas.length) ? _filtradas.filter(p => !_esLinCam(p)).map(p => p && p._sbId) : null); } catch (_) {}   // 28-nov · nombre verde/celeste = solo prendas activas
           if (_forzarCam && _verTodas.has(_nroPed)) { if (_filtradas.length && _nOc > 0) _ocultasCam = -_nOc; }
           else if (_forzarCam && _filtradas.length && (_nOc > 0 || _filtradas.length < prendas.length)) { _ocultasCam = Math.max(0, _nOc); prendas = _filtradas; }
           else
@@ -24403,7 +24404,9 @@ function _cliColorRebuild() {
     const nro = String(r['NroPedido'] || '').trim();
     if (!nro) continue;
     const pr = String(r['Prenda'] || '').trim().toUpperCase();
-    if (!pr || _esPago(pr) || /^CAMBIO\s+CAM-/i.test(pr)) continue;   // las filas de pago no son prendas · 13-nov (Pablo, 338): tampoco la línea «CAMBIO CAM-x (diferencia / saldo a favor)»: no se puede pintar y trababa el rótulo celeste
+    if (!pr || _esPago(pr) || /^CAMBIO\s+CAM-/i.test(pr)) continue;
+    if (!(typeof _cliActiva !== 'function' || _cliActiva(nro, r))) continue;   // 28-nov · prenda ya entregada de un cambio: no cuenta para el nombre
+    // las filas de pago no son prendas · 13-nov (Pablo, 338): tampoco la línea «CAMBIO CAM-x (diferencia / saldo a favor)»: no se puede pintar y trababa el rótulo celeste
     const c = String(r['ColorPrenda'] || '').trim().toUpperCase();
     let a = acc[nro];
     if (!a) a = acc[nro] = { n: 0, red: false, todasVerdes: true, todasAzules: true, azul: false, am: false, otra: false };
@@ -24459,6 +24462,7 @@ function _cliColorRecalcNro(nro) {
     if (!r || String(r['NroPedido'] || '').trim() !== n) continue;
     const pr = String(r['Prenda'] || '').trim().toUpperCase();
     if (!pr || _esPago(pr) || /^CAMBIO\s+CAM-/i.test(pr)) continue;
+    if (!(typeof _cliActiva !== 'function' || _cliActiva(n, r))) continue;   // 28-nov · solo prendas activas
     const c = String(r['ColorPrenda'] || '').trim().toUpperCase();
     cnt++;
     if (c === 'RED') red = true;
@@ -24493,6 +24497,23 @@ function _rotAdelPintar(nro) {
 
 // Fuerza la reconstrucción en el próximo uso (por si algún flujo nuevo toca pRaw).
 function _cliColorInvalidar() { window._cliColorMap = null; }
+/* 28-nov-2026 (Pablo, 22672 JESSICA CARDENAS) · CAMBIO CON PRENDAS YA ENTREGADAS: el nombre (verde y celeste) mira SOLO las prendas ACTIVAS
+   (las que se ven en la pestaña de trabajo); las entregadas, escondidas tras «+N entregadas», ya no tienen que pintarse. */
+window._cliActivas = window._cliActivas || Object.create(null);   // NroPedido → Set de ids de fila activas (solo pedidos con cambio abierto)
+function _cliActiva(nro, r) {
+  const s = window._cliActivas && window._cliActivas[String(nro || '').trim()]; if (!s) return true;
+  const id = r ? (r._prendaFilaId != null ? r._prendaFilaId : r._sbId) : null;
+  return (id == null || id === '') ? true : s.has(String(id));
+}
+function _cliActivasFijar(nro, ids) {
+  const n = String(nro || '').trim(); if (!n) return;
+  const ok = Array.isArray(ids) && ids.length && ids.every(x => x != null && x !== '');
+  const nuevo = ok ? ids.map(String).sort().join(',') : '';
+  const ant = window._cliActivas[n] ? [...window._cliActivas[n]].sort().join(',') : '';
+  if (nuevo === ant) return;
+  if (ok) window._cliActivas[n] = new Set(ids.map(String)); else delete window._cliActivas[n];
+  try { if (window._cliColorMap) _cliColorRecalcNro(n); } catch (_) {}
+}
 
 /* ════════════════════════════════════════════════════════════════════════════
    HISTORIAL DE LA CLIENTA EN ACTIVOS (12-ago-2026) — pedido de Pablo
@@ -25270,7 +25291,7 @@ async function _sbRpcRotulo(nro) {
   const r = await fetch(SB_URL + '/rest/v1/rpc/rotulo_marcar', {
     method: 'POST',
     headers: { 'apikey': SB_ANON, 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ p_nro: String(nro) }),
+    body: JSON.stringify((function(){ const _a = window._cliActivas && window._cliActivas[String(nro).trim()]; return _a ? { p_nro: String(nro), p_ids: [..._a].map(Number) } : { p_nro: String(nro) }; })()),   // 28-nov · solo las prendas activas
   });
   if (!r.ok) {
     let t = ''; try { t = String(await r.text()); } catch (_) {}
@@ -25286,15 +25307,15 @@ function _rotuloAplicarLocal(nro, color) {
   const n = String(nro).trim();
   const esPr = (pr) => { pr = String(pr || '').trim(); return pr && !_esPago(pr.toUpperCase()) && !/^CAMBIO\s+CAM-/i.test(pr); };
   const noRoja = c => { c = String(c || '').trim().toUpperCase(); return c !== 'RED' && !/^YELLOW/.test(c); };   // 14-nov · rótulo adelantado: la prenda roja (en lavado) no se toca
-  if (typeof pRaw !== 'undefined' && Array.isArray(pRaw)) pRaw.forEach(r => { if (r && String(r['NroPedido']).trim() === n && esPr(r['Prenda']) && noRoja(r['ColorPrenda'])) r['ColorPrenda'] = color; });
-  if (typeof pFlat !== 'undefined' && Array.isArray(pFlat)) pFlat.forEach(r => { if (r && String(r['NroPedido']).trim() === n && esPr(r['Prenda']) && noRoja(r['ColorPrenda'])) r['ColorPrenda'] = color; });
+  if (typeof pRaw !== 'undefined' && Array.isArray(pRaw)) pRaw.forEach(r => { if (r && String(r['NroPedido']).trim() === n && esPr(r['Prenda']) && noRoja(r['ColorPrenda']) && (typeof _cliActiva !== 'function' || _cliActiva(n, r))) r['ColorPrenda'] = color; });
+  if (typeof pFlat !== 'undefined' && Array.isArray(pFlat)) pFlat.forEach(r => { if (r && String(r['NroPedido']).trim() === n && esPr(r['Prenda']) && noRoja(r['ColorPrenda']) && (typeof _cliActiva !== 'function' || _cliActiva(n, r))) r['ColorPrenda'] = color; });
   if (typeof pAll !== 'undefined' && Array.isArray(pAll)) pAll.forEach(p => {
     if (!p || String(p['NroPedido']).trim() !== n) return;
-    if (Array.isArray(p._prendas)) { p._prendas.forEach(pr => { if (esPr(pr.prenda) && noRoja(pr.colorPrenda)) pr.colorPrenda = color; }); if (p._prendas[0]) p['ColorPrenda'] = p._prendas[0].colorPrenda || ''; }
+    if (Array.isArray(p._prendas)) { p._prendas.forEach(pr => { if (esPr(pr.prenda) && noRoja(pr.colorPrenda) && (typeof _cliActiva !== 'function' || _cliActiva(n, pr))) pr.colorPrenda = color; }); if (p._prendas[0]) p['ColorPrenda'] = p._prendas[0].colorPrenda || ''; }
     else if (esPr(p['Prenda']) && noRoja(p['ColorPrenda'])) p['ColorPrenda'] = color;
   });
   const cli = _cliColorRecalcNro(n);
-  document.querySelectorAll('td[data-paint-prenda][data-pp-nro="' + n.replace(/"/g, '') + '"]').forEach(td => { if (noRoja(td.getAttribute('data-pp-color'))) td.setAttribute('data-pp-color', color); });
+  document.querySelectorAll('td[data-paint-prenda][data-pp-nro="' + n.replace(/"/g, '') + '"]').forEach(td => { if (noRoja(td.getAttribute('data-pp-color')) && (typeof _cliActiva !== 'function' || _cliActiva(n, { _prendaFilaId: td.getAttribute('data-pp-fila') }))) td.setAttribute('data-pp-color', color); });
   document.querySelectorAll('td[data-paint-cli="' + n.replace(/"/g, '') + '"]').forEach(td => {
     td.style.background = ''; td.style.color = '';
     if (_cliColorAttrOk(cli)) td.setAttribute('data-cli-color', cli); else td.removeAttribute('data-cli-color');
@@ -25309,7 +25330,7 @@ async function _paintRotulo(td) {
   const cur = _cliColorRecalcNro(nro);
   /* 14-nov-2026 (Pablo) · rótulo adelantado: con una prenda en rojo (lavado) igual se puede marcar el rótulo si TODAS las demás están listas (verdes o celestes). */
   const _est = (function(){ let lista = 0, azul = 0, otra = 0, falta = 0; (typeof pRaw !== 'undefined' && Array.isArray(pRaw) ? pRaw : []).forEach(r => { if (!r || String(r['NroPedido']).trim() !== nro) return;
-    const pr = String(r['Prenda'] || '').trim(); if (!pr || _esPago(pr.toUpperCase()) || /^CAMBIO\s+CAM-/i.test(pr)) return; const c = String(r['ColorPrenda'] || '').trim().toUpperCase();
+    const pr = String(r['Prenda'] || '').trim(); if (!pr || _esPago(pr.toUpperCase()) || /^CAMBIO\s+CAM-/i.test(pr)) return; if (!(typeof _cliActiva !== 'function' || _cliActiva(nro, r))) return; const c = String(r['ColorPrenda'] || '').trim().toUpperCase();
     if (c === 'RED' || /^YELLOW/.test(c)) { falta++; return; } if (c === 'BLUE') { lista++; azul++; } else if (c === 'GREEN') lista++; else otra++; }); return { lista, azul, otra, falta }; })();
   const _adel = _est.falta > 0;   // 14-nov · falta una prenda: en rojo (no hay) o en amarillo (lavado / planchado / buscando)
   if (_adel ? (!_est.lista || _est.otra > 0) : (cur !== 'GREEN' && cur !== 'BLUE')) { toast(_adel ? 'Para adelantar el rótulo, las demás prendas deben estar en VERDE (solo pueden faltar las que están en rojo o amarillo).' : 'El rótulo solo se marca cuando el nombre está en VERDE (todas las prendas listas).', 'err'); return; }
