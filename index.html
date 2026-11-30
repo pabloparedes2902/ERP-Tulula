@@ -14308,7 +14308,7 @@ async function renderHeroDiario() {
   });
   host.innerHTML =
     '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px">'
-    + '<div class="ct" style="margin:0">' + (_caja ? 'Cobrado por día · con envío' : 'Facturación por día · vendido (fecha de pedido)') + '</div>'
+    + '<div class="ct" style="margin:0">' + (_caja ? 'Ventas por día' : 'Ventas por día · vendido (fecha de pedido)') + '</div>'
     + '<div style="display:flex;align-items:center;gap:10px">'
       + '<span style="font-size:13px;font-weight:600;color:'+scol+'">'+sico+' '+deltaTxt+' <span class="ui-nota">vs mes ant.</span></span>'
 
@@ -14481,7 +14481,7 @@ function _dashTicketCaja(mk) {
   const z = document.getElementById('dash-sec-ticket'), tt = document.getElementById('dash-ticket-tit'); if (!z) return;
   const c = (_dashCajaD[String(mk || _dashMesVigente())] || {}).d;
   if (c && Array.isArray(c.canales)) {
-    if (tt) tt.textContent = 'Cobrado por canal · con envío';
+    if (tt) tt.textContent = 'Ventas por canal';
     z.innerHTML = _renderTicketCanal(c.canales, true);
   } else if (c === null) {
     const m = _dashData && _dashData.porMes && _dashData.porMes[mk];
@@ -14508,6 +14508,63 @@ async function _dashUNCargar(mk){
   window._dashUN[mk] = { v: (v == null || !isFinite(+v)) ? null : +v, sub: sub };
   try { const el = document.getElementById('dash-macro');   /* 26-oct · repinta si el Dashboard sigue mostrando ese mes */
         if (el && window._dashUNmk === mk) el.innerHTML = renderMacroBand(mk); } catch (_) {}
+}
+/* DASH_COBRADO_30NOV · bloques del Dashboard desde la base (lo cobrado), top 10 + Otros, y todo cuadra con «Ventas por canal» */
+const _dashCobMemo = {};
+async function _dashCobradoCargar(mk){
+  mk = mk || _dashMesVigente(); if (!mk || typeof window._egrRpc !== 'function') return;
+  let d = _dashCobMemo[mk];
+  if (!d || Date.now() - d.ts > 120000) { try { d = { v: await window._egrRpc('dash_cobrado', { p_mes: mk }), ts: Date.now() }; _dashCobMemo[mk] = d; } catch (e) { return; } }
+  const v = d.v || {}, M = x => { x = parseFloat(x) || 0; return Math.abs(x) >= 1000 ? Math.round(x).toLocaleString('es-PE') : fmt(x); };
+  const tabla = (rows, lugar, tot, totN) => {
+    if (!rows || !rows.length) return '<div class="empty">Sin datos</div>';
+    const mx = Math.max(...rows.map(r => +r.m || 0), 1);
+    return '<div class="ui-fila h"><span class="n">' + lugar + '</span><span class="b"></span><span class="v">Pedidos</span><span class="v f">Cobrado</span><span class="v m">%</span></div>'
+      + rows.map(r => '<div class="ui-fila"><span class="n">' + esc(r.k) + '</span><span class="b"><i' + (r.k === 'Otros' ? ' class="o"' : '') + ' style="width:' + Math.round((+r.m || 0) / mx * 100) + '%"></i></span>'
+        + '<span class="v">' + r.n + '</span><span class="v f">S/ ' + M(r.m) + '</span><span class="v m">' + (tot ? ((+r.m || 0) / tot * 100).toFixed(1) : '0.0') + '%</span></div>').join('')
+      + '<div class="ui-fila t"><span class="n">Total</span><span class="b"></span><span class="v">' + totN + '</span><span class="v f">S/ ' + M(tot) + '</span><span class="v m">100%</span></div>';
+  };
+  const sum = (a, k) => (a || []).reduce((s, r) => s + (+r[k] || 0), 0);
+  const zr = document.getElementById('dash-sec-region'); if (zr) zr.innerHTML = tabla(v.regiones, 'Región', sum(v.regiones, 'm'), sum(v.regiones, 'n'));
+  const zd = document.getElementById('dash-sec-distrito'); if (zd) zd.innerHTML = tabla(v.distritos, 'Distrito', sum(v.distritos, 'm'), sum(v.distritos, 'n'))
+    + '<div class="ui-nota" style="text-align:right;margin-top:6px">' + sum(v.distritos, 'n') + ' pedidos = «Lima Metropolitana» de región</div>';
+  const zp = document.getElementById('dash-sec-productos');
+  if (zp) {
+    const P = v.productos || [], tu = +v.prendas || 0, tm = +v.prendas_monto || 0, ou = tu - sum(P, 'u'), om = tm - sum(P, 'm'), mx = Math.max(...P.map(r => +r.u || 0), 1);
+    zp.innerHTML = !P.length ? '<div class="empty">Sin datos</div>' : '<div class="ui-fila h"><span class="p">#</span><span class="n">Producto</span><span class="b"></span><span class="v">Unid.</span><span class="v f">Cobrado</span><span class="v m">%</span></div>'
+      + P.map((r, i) => '<div class="ui-fila"><span class="p">' + (i + 1) + '</span><span class="n">' + esc(r.k) + '</span><span class="b"><i style="width:' + Math.round((+r.u || 0) / mx * 100) + '%"></i></span>'
+        + '<span class="v">' + r.u + '</span><span class="v f">S/ ' + M(r.m) + '</span><span class="v m">' + (tu ? (r.u / tu * 100).toFixed(1) : '0.0') + '%</span></div>').join('')
+      + (ou > 0 ? '<div class="ui-fila"><span class="p">·</span><span class="n">Otros</span><span class="b"><i class="o" style="width:' + Math.min(100, Math.round(ou / mx * 100)) + '%"></i></span><span class="v">' + ou + '</span><span class="v f">S/ ' + M(om) + '</span><span class="v m">' + (tu ? (ou / tu * 100).toFixed(1) : '0.0') + '%</span></div>' : '')
+      + '<div class="ui-fila t"><span class="p"></span><span class="n">Total</span><span class="b"></span><span class="v">' + tu + '</span><span class="v f">S/ ' + M(tm) + '</span><span class="v m">100%</span></div>';
+  }
+}
+window._dashCobradoCargar = _dashCobradoCargar;
+const DASH_MET = [['monto', 'Monto'], ['pedidos', 'Pedidos'], ['prendas', 'Prendas'], ['ticket', 'Ticket'], ['clientas', 'Nuevas vs recurrentes'], ['zona', 'Lima vs provincia']];
+let _dashSerie = null, _dashMet = 'monto';
+async function _dashSerieCargar(anio){
+  if (typeof window._egrRpc !== 'function') return;
+  try { _dashSerie = { anio: anio, d: await window._egrRpc('dash_cobrado_serie', { p_anio: anio }) }; } catch (e) { const z = document.getElementById('dash-sec-meses'); if (z) z.innerHTML = '<div class="empty">Sin datos</div>'; return; }
+  _dashSeriePintar();
+}
+window._dashSerieMet = function(k){ _dashMet = k; _dashSeriePintar(); };
+function _dashSeriePintar(){
+  const z = document.getElementById('dash-sec-meses'), b = document.getElementById('dash-mes-met'); if (!z || !_dashSerie) return;
+  if (b) b.innerHTML = DASH_MET.map(m => '<button class="egr-tab' + (_dashMet === m[0] ? ' on' : '') + '" style="font-size:11px;padding:3px 8px" onclick="_dashSerieMet(\'' + m[0] + '\')">' + m[1] + '</button>').join('');
+  const MC = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Set','Oct','Nov','Dic'], D = {}; (_dashSerie.d || []).forEach(x => D[x.mes] = x);
+  const doble = _dashMet === 'clientas' || _dashMet === 'zona';
+  const k1 = _dashMet === 'clientas' ? 'nuevas' : _dashMet === 'zona' ? 'lima' : _dashMet, k2 = _dashMet === 'clientas' ? 'recurrentes' : 'provincia';
+  const vals = MC.map((n, i) => { const x = D[_dashSerie.anio + '-' + String(i + 1).padStart(2, '0')] || null; return { n: n, a: x ? (+x[k1] || 0) : 0, b: x && doble ? (+x[k2] || 0) : 0 }; });
+  const mx = Math.max(...vals.map(v => v.a + v.b), 1), soles = _dashMet === 'monto' || _dashMet === 'ticket' || _dashMet === 'zona';
+  const et = v => !v ? '' : soles ? (v >= 1000 ? 'S/' + Math.round(v / 1000) + 'k' : 'S/' + Math.round(v)) : Math.round(v).toLocaleString('es-PE');
+  z.innerHTML = '<div style="display:flex;align-items:flex-end;gap:6px;height:150px;margin-top:22px">' + vals.map(v => {
+      const h1 = (v.a / mx) * 120, h2 = (v.b / mx) * 120;
+      return '<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:2px;height:100%" title="' + v.n + (doble ? ' · ' + (_dashMet === 'clientas' ? 'nuevas ' + v.a + ' · recurrentes ' + v.b : 'Lima S/ ' + Math.round(v.a).toLocaleString('es-PE') + ' · provincia S/ ' + Math.round(v.b).toLocaleString('es-PE')) : '') + '">'
+        + '<div style="font-size:11px;color:var(--tx);white-space:nowrap">' + et(v.a + v.b) + '</div>'
+        + (doble ? '<div style="width:100%;background:var(--ac2);opacity:.45;border-radius:3px 3px 0 0;height:' + (v.b ? Math.max(h2, 2) : 0) + 'px"></div>' : '')
+        + '<div style="width:100%;background:var(--ac2);border-radius:' + (doble && v.b ? '0' : '3px 3px 0 0') + ';height:' + (v.a ? Math.max(h1, 2) : 0) + 'px"></div>'
+        + '<div style="font-size:11px;color:var(--mu)">' + v.n + '</div></div>'; }).join('') + '</div>'
+    + (doble ? '<div class="ui-nota" style="text-align:right;margin-top:6px">fuerte = ' + (_dashMet === 'clientas' ? 'nuevas · claro = recurrentes' : 'Lima y Callao · claro = provincia') + '</div>'
+             : _dashMet === 'ticket' ? '<div class="ui-nota" style="text-align:right;margin-top:6px">ticket sin envío</div>' : '');
 }
 function renderMacroBand(mk){
   /* 26-oct (Pablo) · facturación «con envío» · pedidos y prendas por día · utilidad neta pendiente (—) hasta que tenga cálculo ·
@@ -14569,7 +14626,7 @@ const _dashAsesMemo = {};
 async function _dashAsesorasCargar(mk){
   const z = document.getElementById('dash-sec-asesoras'); if (!z || !mk) return;
   const y = +mk.slice(0, 4), m = +mk.slice(5, 7), q = Math.ceil(m / 3), clave = y + '-' + q;
-  const tit = document.getElementById('dash-ases-tit'); if (tit) tit.textContent = 'Ventas del mes por asesora · ' + _fmtMesKey(mk);
+  const tit = document.getElementById('dash-ases-tit'); if (tit) tit.textContent = 'Ventas por asesora';
   try {
     let t = _dashAsesMemo[clave];
     if (!t || Date.now() - t.ts > 120000) {
@@ -14616,7 +14673,8 @@ function onDashPeriodoGlobal(mk){
 function onDashSelectorPrincipal(mk){
   const pg = document.getElementById('dash-periodo-global'); if (pg) pg.value = mk;
   onDashPeriodoGlobal(mk);
-  ['productos', 'region', 'distrito'].forEach(sec => { try { _updateDashSec(sec, mk, null); } catch(e){} });
+  try { _dashCobradoCargar(mk); } catch(e){}   /* DASH_COBRADO_30NOV · productos, región y distrito = lo cobrado */
+  try { _dashAsesorasCargar(mk); } catch(e){}
   try { window._dashCajaMk = mk; _dashTicketCaja(mk); _dashCajaPedir(mk).then(() => _dashTicketCaja(mk)); } catch(e){}   /* VR_CAJA_2NOV · canal = lo cobrado */   /* 26-oct · todos los bloques con el mismo período */
 }
 
@@ -14648,48 +14706,23 @@ function renderDash(r) {
   // Default de TODAS las tarjetas = MES VIGENTE (antes 30 días)
   const _cm = (mesActualKey && r.porMes && r.porMes[mesActualKey]) ? r.porMes[mesActualKey] : null;
 
-  // Ticket por canal (default mes vigente)
-  h += '<div class="card"><div class="ui-blo-h"><div class="ct" style="margin:0" id="dash-ticket-tit">Cobrado por canal · con envío</div></div>'   /* VR_CAJA_2NOV */
+  // DASH_COBRADO_30NOV (Pablo) · todo el Dashboard = lo COBRADO (por fecha de pago, con envío; solo el ticket va sin envío).
+  // Fila 1: Ventas por canal · Ventas por asesora — Fila 2: Ventas por región · Ventas por distrito — Fila 3: Productos más vendidos · Ventas por mes
+  h += '<div class="card"><div class="ui-blo-h"><div class="ct" style="margin:0" id="dash-ticket-tit">Ventas por canal</div></div>'
     +'<div id="dash-sec-ticket"><div class="ld"><div class="sp"></div>Cargando…</div></div></div>';
   setTimeout(function(){ try { _dashTicketCaja(mesActualKey || _dashMesVigente()); } catch(e){} }, 0);
-
-  // Productos más vendidos (default mes vigente)
-  h += '<div class="card">'+_dashCardHdr('Productos más vendidos · vendido (fecha de pedido)', 'productos')
-    +'<div id="dash-sec-productos">'+_renderTopProductos(_cm?_cm.topProductos:r.topProductos30)+'</div></div>';
-
-  h += '</div><div class="g2">';
-
-  // Ventas por región (default mes vigente, 80/20+Otros)
-  h += '<div class="card">'+_dashCardHdr('Ventas por región · vendido (fecha de pedido)', 'region')
-    +'<div id="dash-sec-region">'+_renderRegion(_cm?_cm.ventasPorRegion:r.ventasPorRegion30)+'</div></div>';
-
-  // Ventas por distrito Lima (default mes vigente, 80/20+Otros)
-  h += '<div class="card">'+_dashCardHdr('Ventas por distrito — Lima Metropolitana · vendido (fecha de pedido)', 'distrito')
-    +'<div id="dash-sec-distrito">'+_renderRegion(_cm?_cm.ventasPorDistritoLima:r.ventasPorDistritoLima30)+'</div></div>';
-
-  h += '</div><div class="g2">';
-
-  // 10-oct (Pablo): "Cambios y devoluciones" se reemplaza por VENTAS DEL MES POR ASESORA (opcion A).
-  // Mismos numeros que Comisiones: sus prendas, sin envio, cobradas en el mes; % de su meta del mes.
-  h += '<div class="card"><div class="ct" id="dash-ases-tit">Ventas del mes por asesora</div>'
+  h += '<div class="card"><div class="ui-blo-h"><div class="ct" style="margin:0" id="dash-ases-tit">Ventas por asesora</div></div>'
     +'<div id="dash-sec-asesoras"><div class="ld"><div class="sp"></div>Cargando…</div></div></div>';
   setTimeout(function(){ try { _dashAsesorasCargar(mesActualKey); } catch(e){} }, 0);
-
-  // Bar chart meses · 10-oct (Pablo): los 12 meses del año, letra 2 tamaños mas grande y aire arriba
+  h += '</div><div class="g2">';
+  h += '<div class="card">'+_dashCardHdr('Ventas por región', 'region')+'<div id="dash-sec-region"><div class="ld"><div class="sp"></div>Cargando…</div></div></div>';
+  h += '<div class="card">'+_dashCardHdr('Ventas por distrito · Lima Metropolitana', 'distrito')+'<div id="dash-sec-distrito"><div class="ld"><div class="sp"></div>Cargando…</div></div></div>';
+  h += '</div><div class="g2">';
+  h += '<div class="card">'+_dashCardHdr('Productos más vendidos', 'productos')+'<div id="dash-sec-productos"><div class="ld"><div class="sp"></div>Cargando…</div></div></div>';
   const _anio = mesActualKey ? mesActualKey.slice(0, 4) : String(new Date().getFullYear());
-  const _MCORTO = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Set','Oct','Nov','Dic'];
-  const _vm = _MCORTO.map((n, i) => { const k = _anio + '-' + String(i + 1).padStart(2, '0'); const x = r.porMes && r.porMes[k]; return { n: n, v: x ? (+x.ventas || 0) : 0 }; });
-  const _maxM = Math.max(..._vm.map(x => x.v), 1);
-  h += '<div class="card"><div class="ct">Ventas por mes · '+_anio+' · vendido (fecha de pedido)</div><div style="display:flex;align-items:flex-end;gap:6px;height:130px;margin-top:26px">';
-  _vm.forEach(x => {
-    const pct = Math.round(x.v / _maxM * 100);
-    h += '<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%">'
-      +'<div style="font-size:11px;color:var(--tx);white-space:nowrap">'+(x.v>0?'S/'+Math.round(x.v/1000)+'k':'')+'</div>'
-      +'<div style="width:100%;background:var(--ac2);border-radius:3px 3px 0 0;height:'+(x.v>0?Math.max(pct*.85,2):0)+'px;opacity:'+(0.4+pct*.005)+'"></div>'
-      +'<div style="font-size:11px;color:var(--mu)">'+x.n+'</div></div>';
-  });
-  h += '</div></div>';
-
+  h += '<div class="card"><div class="ui-blo-h"><div class="ct" style="margin:0">Ventas por mes · ' + _anio + '</div><span style="flex:1"></span><div id="dash-mes-met" style="display:flex;gap:4px;flex-wrap:wrap"></div></div>'
+    +'<div id="dash-sec-meses"><div class="ld"><div class="sp"></div>Cargando…</div></div></div>';
+  setTimeout(function(){ try { _dashCobradoCargar(mesActualKey); _dashSerieCargar(+_anio); } catch(e){} }, 0);
   h += '</div>';
 
   // (Alertas de stock removidas del dashboard — pedido de Pablo #6)
@@ -35021,7 +35054,7 @@ function _avisosPonerX() {
 try { setInterval(_avisosPonerX, 1200); } catch (_) {}
 /* 26-oct (Pablo) · TODOS los avisos abajo a la derecha, apilados en una sola bandeja (cada uno con su ✕). Ya no tapan el logo ni la pantalla. */
 var AVISOS_DOCK = ['campana-espera-barra', 'campana-espera-badge', 'fe-barra', 'lg-barra', 'sf-barra', 'al-barra-roja', 'salud-sync-banner', 'upd-banner',
-  'f1-aviso', 'masivo-franja', 'logros-aviso', 'cr-globo', 'cr-panel', 'ac-barra' /* 27-nov · el aviso de «pedidos de anuncios sin su conversación» tapaba la barra de Clientes */];
+  'f1-aviso', 'masivo-franja', 'logros-aviso', 'cr-globo', 'cr-panel', 'wa-avisos', 'pub-fondo' /* 30-nov · también los de WhatsApp (salían a la izquierda) y los de publicar */, 'ac-barra' /* 27-nov · el aviso de «pedidos de anuncios sin su conversación» tapaba la barra de Clientes */];
 function _avisosDock() {
   try {
     let d = document.getElementById('avisos-dock');
@@ -35041,8 +35074,41 @@ function _avisosDock() {
     window._avxVistos = window._avxVistos || []; _auto.forEach(id => { if (window._avxVistos.indexOf(id) < 0) window._avxVistos.push(id); });   /* 27-oct · se anotan ANTES de moverlos: si no, al estar en la bandeja ya no se reconocían y quedaban sin ✕ */
     AVISOS_DOCK.concat(_auto).forEach(id => { const el = document.getElementById(id); if (el && el.parentNode !== d) d.appendChild(el); });   /* 27-oct · también los avisos sueltos */
     if (_auto.length && typeof _avisosPonerX === 'function') _avisosPonerX();
+    _avisosColores(d);
   } catch (_) {}
 }
+/* AVISOS_3_COLORES_30NOV (Pablo) · el color de un aviso es solo su urgencia, con UN tono cada uno:
+   rojo = crítico · amarillo = no crítico · verde = deseable / mejora. El área va escrita en el título, sin color.
+   Un aviso puede declarar su nivel con data-nivel="rojo|amarillo|verde"; si no, se deduce del color que traía (rojizo → rojo, verde → verde, el resto → amarillo). */
+function _avisoNivel(el){
+  const n = el.getAttribute('data-nivel'); if (n === 'rojo' || n === 'amarillo' || n === 'verde') return n;
+  const cs = getComputedStyle(el), cols = [cs.backgroundColor, cs.borderLeftColor, cs.borderTopColor];
+  let best = null, sat = 0;
+  cols.forEach(c => { const m = String(c).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/); if (!m || (m[4] !== undefined && +m[4] < 0.2)) return;
+    const r = +m[1] / 255, g = +m[2] / 255, b = +m[3] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), sv = mx ? (mx - mn) / mx : 0;
+    if (sv > sat && mx > 0.25) { sat = sv; let h = 0; const dd = mx - mn; if (dd) h = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4; best = (h * 60 + 360) % 360; } });
+  if (best === null || sat < 0.35) return 'amarillo';
+  if (best < 14 || best >= 340) return 'rojo';
+  if (best >= 70 && best < 170) return 'verde';
+  return 'amarillo';
+}
+function _avisosColores(d){
+  try {
+    if (!document.getElementById('av3-css')) {
+      const st = document.createElement('style'); st.id = 'av3-css';
+      st.textContent = '[data-avn="rojo"]{background:var(--rd)!important;color:#fff!important;border-color:var(--rd)!important}'
+        + '[data-avn="amarillo"]{background:var(--am)!important;color:#111!important;border-color:var(--am)!important}'
+        + '[data-avn="verde"]{background:var(--gn)!important;color:#fff!important;border-color:var(--gn)!important}'
+        + '[data-avn] :not(button):not(input):not(select):not(.avx-x){color:inherit!important;background:transparent!important;border-color:currentColor!important}'
+        + '[data-avn] a{text-decoration:underline!important}';
+      document.head.appendChild(st);
+    }
+    const lista = [];
+    [].forEach.call(d.children, el => { if (el.id === 'wa-avisos' || el.id === 'pub-fondo') [].forEach.call(el.children, x => lista.push(x)); else lista.push(el); });
+    lista.forEach(el => { if (!el.hasAttribute('data-avn')) el.setAttribute('data-avn', _avisoNivel(el)); });
+  } catch (_) {}
+}
+window._avisoNivel = _avisoNivel;
 try { setInterval(_avisosDock, 800); } catch (_) {}
 /* 26-oct (Pablo: «en algunos casos salen arriba») · apenas se crea un aviso, va directo a la bandeja de abajo a la derecha */
 try { new MutationObserver(function (ms) { for (var i = 0; i < ms.length; i++) { var a = ms[i].addedNodes; for (var j = 0; j < a.length; j++) {
