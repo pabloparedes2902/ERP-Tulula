@@ -53812,7 +53812,8 @@ startAuth();
     const filas = (EGR.filas || []).slice().sort((a, b) => { const va = _egrValOrd(a, o.k), vb = _egrValOrd(b, o.k); return (va < vb ? -1 : va > vb ? 1 : (Number(b.id) - Number(a.id))) * o.d; });
     tb.innerHTML = filas.map(x => {
       const chips = (x.confidencial ? '<span class="egr-chip">confidencial</span>' : '') + (x.fuente !== 'erp' && x.fuente !== 'meta_auto' ? '<span class="egr-chip">del Drive</span>' : '') +
-        (x.fuente === 'meta_auto' ? '<span class="egr-chip">Meta automático</span>' : '') + (x.lote_caja_chica ? '<span class="egr-chip">' + _egrEsc(x.lote_caja_chica) + '</span>' : '');
+        (x.fuente === 'meta_auto' ? '<span class="egr-chip">Meta automático</span>' : '') +
+        (x.fuente === 'drive_confi' ? (x.validado_at ? '<span class="egr-chip" style="color:var(--gn)" title="Validado por ' + _egrEsc(x.validado_por || '') + '">✓ validado</span>' : '<span class="egr-chip" style="color:var(--am)" title="Gasto fijo proyectado: falta confirmar que se pagó (PROY_29NOV)">proyectado</span>') : '') + (x.lote_caja_chica ? '<span class="egr-chip">' + _egrEsc(x.lote_caja_chica) + '</span>' : '');
       const usd = x.moneda === 'USD' ? ' title="US$' + _egrEsc(x.monto_original) + ' × ' + _egrEsc(x.tipo_cambio) + '"' : '';
       const consta = x.foto_path ? '<button class="egr-ico" title="Ver la constancia" onclick="_egrVerFoto(\'' + _egrEsc(x.foto_path) + '\')">📎</button>'
         : (edita || x.fuente === 'erp' ? '<label class="egr-ico" title="Subir la constancia de pago">⬆️<input type="file" accept="image/*,application/pdf" style="display:none" onchange="_egrConstancia(' + Number(x.id) + ', this)"></label>' : '<span style="color:var(--mu)">—</span>');
@@ -53824,11 +53825,20 @@ startAuth();
         '<td' + usd + '>' + _egrSoles(x.monto) + (x.moneda === 'USD' ? ' <span style="color:var(--mu);font-size:11px">US$</span>' : '') + '</td>' +
         '<td>' + consta + '</td>' +
         '<td>' + (x.fuente === 'erp' ? '<button class="egr-ico" title="Mensaje para el grupo" onclick="_egrWaDesdeLista(' + Number(x.id) + ')">📲</button>' : '') +
+        (edita && x.fuente === 'drive_confi' ? '<button class="egr-ico" title="' + (x.validado_at ? 'Quitar la validación' : 'Validar: ya se pagó') + '" onclick="_egrValidarFijo(' + Number(x.id) + ')">' + (x.validado_at ? '↩️' : '✅') + '</button>' : '') +
         (edita ? '<button class="egr-ico" title="Editar" onclick="_egrEditar(' + Number(x.id) + ')">✏️</button>' : '') +
         (admin ? '<button class="egr-ico" title="Borrar" onclick="_egrBorrar(' + Number(x.id) + ')">🗑</button>' : '') + '</td></tr>';
     }).join('');
     _egrFiltrar();
   }
+  /** PROY_29NOV · un gasto fijo proyectado (amarillo) pasa a validado (verde) cuando se confirma que se pagó; un segundo toque lo deshace */
+  window._egrValidarFijo = async function(id){
+    try {
+      const r = await _egrRpc('egreso_validar', { p_id: id });
+      const f = (EGR.filas || []).find(x => Number(x.id) === Number(id)); if (f && r) { f.validado_at = r.validado_at; f.validado_por = r.validado_por; }
+      EGR.kpiD = null; _egrPintarFilas();
+    } catch (e) { if (typeof toast === 'function') toast(String((e && e.message) || e)); }
+  };
   window._egrOrdenar = function(k){
     const o = EGR.ord || {}; EGR.ord = { k: k, d: o.k === k ? -o.d : (k === 'fecha' || k === 'monto' ? -1 : 1) };
     document.querySelectorAll('#egr-tabla thead th').forEach((th, i) => { const f = th.querySelector('.egr-flecha'); if (f) f.textContent = EGR_COLS[i] && EGR_COLS[i][0] === k ? (EGR.ord.d > 0 ? ' ▲' : ' ▼') : ''; });
@@ -54066,7 +54076,8 @@ startAuth();
       t += '<tr' + (EGR.kpiMes === m.mes ? ' class="tt-sel"' : '') + '><td class="tt-fija kpi-mes-c" data-v="' + m.mes + '" onclick="_kpiMes(\'' + m.mes + '\')" title="Ver los egresos de este mes por categoría y rubro" style="cursor:pointer;text-decoration:underline dotted">' + KPI_MES[+mm - 1] + ' ' + y +
         (vivo ? ' <span style="font-size:11px;color:var(--ac)" title="En vivo: cobrado del ERP por fecha de pago (− reembolsos) · egresos del ' + (m.egr_fuente === 'drive' ? 'Drive (hasta el corte)' : 'ERP, pagados por fecha de pago hasta hoy') + '">● vivo</span>' : '') + '</td>' +
         '<td class="tt-ing"' + (vivo && +m.reembolsos ? ' title="Cobrado por fecha de pago, con envío · ya restados S/ ' + _kpiN(m.reembolsos) + ' de reembolsos de dinero"' : '') + '>' + _kpiN(m.ing) + '</td><td class="tt-egr" data-v="' + (+m.egr || 0) + '">' + _kpiN(m.egr) + ctl
-          + (vivo && m.egr_periodo != null && Math.abs((+m.egr_periodo || 0) - (+m.egr || 0)) >= 1 ? ' <span style="font-size:11px;color:var(--mu)" title="VR_CAJA_2NOV · egresos por PERIODO (la cuenta de antes: incluye lo que todavía no se pagó, p. ej. sueldos con fecha 30). Solo como control.">(periodo ' + _kpiN(m.egr_periodo) + ')</span>' : '') + '</td><td style="font-weight:600;color:' + colU(+m.util) + '">' + _kpiN(m.util) + '</td>' +
+          + (m.proy ? ' <span style="font-size:11px;color:var(--am)" title="PROY_29NOV · al cierre del mes: pagado hasta hoy + fijos por pagar S/ ' + _kpiN(m.proy.por_pagar) + ' + Meta proyectada S/ ' + _kpiN(m.proy.meta_proy) + ' (real a hoy S/ ' + _kpiN(m.proy.meta_real) + ', cuota S/ ' + _kpiN(m.proy.meta_cuota) + (m.proy.dias_quedan <= 5 ? ', últimos 5 días: ritmo real con tope cuota +10%' : '') + ')">→ ' + _kpiN(m.proy.egr) + '</span>' : '')
+          + (vivo && !m.proy && m.egr_periodo != null && Math.abs((+m.egr_periodo || 0) - (+m.egr || 0)) >= 1 ? ' <span style="font-size:11px;color:var(--mu)" title="VR_CAJA_2NOV · egresos por PERIODO (la cuenta de antes: incluye lo que todavía no se pagó, p. ej. sueldos con fecha 30). Solo como control.">(periodo ' + _kpiN(m.egr_periodo) + ')</span>' : '') + '</td><td style="font-weight:600;color:' + colU(+m.util) + '">' + _kpiN(m.util) + (m.proy ? ' <span style="font-size:11px;color:var(--am)" title="Utilidad proyectada al cierre del mes (fijos por pagar y Meta proyectada)">→ ' + _kpiN(m.proy.util) + '</span>' : '') + '</td>' +
         KPI_CAN.map(x => '<td class="tt-can">' + _kpiN(m.canales && m.canales[x[0]]) + '</td>').join('') + (verSC ? '<td class="tt-can" style="color:var(--am)">' + (Math.abs(sc) >= 2 ? _kpiN(sc) : '—') + '</td>' : '') +
         '<td class="tt-can" style="font-weight:600">' + _kpiN(m.ing) + '</td>' +
         KPI_COS.map(x => '<td class="tt-cos">' + _kpiN(m.costos && m.costos[x[0]]) + '</td>').join('') + (verSK ? '<td class="tt-cos" style="color:var(--am)">' + (Math.abs(sk) >= 2 ? _kpiN(sk) : '—') + '</td>' : '') +
