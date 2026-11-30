@@ -1111,7 +1111,8 @@ input[type="number"]{-moz-appearance:textfield;appearance:textfield}
           </div>
           <div class="fr" id="np-cpe-fac" style="display:none;margin-top:8px">
             <div class="fg"><label>RUC</label><input id="np-cpe-ruc" type="text" inputmode="numeric" maxlength="11" placeholder="20xxxxxxxxx" oninput="npCpeRuc()"></div>
-            <div class="fg"><label>Razón social</label><input id="np-cpe-razon" type="text" placeholder="Se completa sola con el RUC"></div>
+            <div class="fg"><label>Razón social</label><input id="np-cpe-razon" type="text" readonly placeholder="Se completa sola con el RUC (SUNAT)"></div>
+            <div class="ui-nota" id="np-cpe-rucinfo" style="flex-basis:100%;margin-top:-4px"></div>
           </div>
         </div>
         <hr class="sep">
@@ -33509,16 +33510,40 @@ function npCpeElegir(t) {
   _npCpePintar();
   if (t === 'factura') { const r = document.getElementById('np-cpe-ruc'); if (r) r.focus(); }
 }
-async function npCpeRuc() {
-  const i = document.getElementById('np-cpe-ruc'), z = document.getElementById('np-cpe-razon'); if (!i) return;
+async function npCpeRuc() {   /* RUC_SUNAT_30NOV · la razón social la trae SUNAT (como en su portal): no se escribe a mano */
+  const i = document.getElementById('np-cpe-ruc'), z = document.getElementById('np-cpe-razon'), inf = document.getElementById('np-cpe-rucinfo'); if (!i) return;
   i.value = i.value.replace(/\D/g, '').slice(0, 11);
   const ok = _rucValido(i.value); i.style.borderColor = i.value.length === 11 ? (ok ? 'var(--gn)' : 'var(--rd)') : '';
-  if (ok && z && !z.value.trim()) { try { const r = await _erpRpc('ruc_conocido', { p_ruc: i.value }); if (r && !z.value.trim()) z.value = r; } catch (_) {} }
+  _npCpe.rucOk = false; if (z) { z.value = ''; z.readOnly = true; } if (inf) { inf.textContent = ''; inf.style.color = ''; }
+  if (i.value.length === 11 && !ok) { if (inf) { inf.textContent = 'RUC mal escrito: revisa los números'; inf.style.color = 'var(--rd)'; } return; }
+  if (!ok) return;
+  const ruc = i.value; if (inf) inf.textContent = 'Consultando SUNAT…';
+  try {
+    const tk = await _sbSesionAsegurar();
+    const r = await (await fetch(SB_URL + '/functions/v1/ruc-consultar', { method: 'POST', headers: { apikey: SB_ANON, Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ ruc }) })).json();
+    if (i.value !== ruc) return;
+    if (r.ok) {
+      z.value = r.razon; const activo = /ACTIVO/i.test(r.estado || '') && !/NO HABIDO/i.test(r.condicion || '');
+      _npCpe.rucOk = activo; _npCpe.rucDir = r.direccion || '';
+      inf.textContent = (r.direccion ? r.direccion + ' · ' : '') + (r.estado || '') + ' · ' + (r.condicion || '');
+      inf.style.color = activo ? '' : 'var(--rd)';
+      if (!activo) inf.textContent += ' — SUNAT no permite factura a este RUC';
+      return;
+    }
+    if (r.sin_token) {   // mientras no esté la clave de consulta: la que ya usamos antes o escribirla
+      let c = null; try { c = await _erpRpc('ruc_conocido', { p_ruc: ruc }); } catch (_) {}
+      z.readOnly = !!c; z.value = c || ''; _npCpe.rucOk = true;
+      inf.textContent = c ? 'razón social de una factura anterior' : 'consulta a SUNAT aún no activada: escribe la razón social';
+      return;
+    }
+    inf.textContent = r.msg || 'No se pudo consultar'; inf.style.color = 'var(--rd)';
+  } catch (e) { inf.textContent = 'No se pudo consultar SUNAT: ' + e.message; inf.style.color = 'var(--rd)'; }
 }
 function _npCpeDatos() {
   if (_npCpe.tipo === 'factura') {
     const ruc = String((document.getElementById('np-cpe-ruc') || {}).value || '').trim(), razon = String((document.getElementById('np-cpe-razon') || {}).value || '').trim();
     if (!_rucValido(ruc)) throw new Error('Factura: el RUC no es válido (11 dígitos, empieza con 10 o 20). No se guardó nada.');
+    if (!_npCpe.rucOk) throw new Error('Factura: SUNAT no confirmó ese RUC como activo. No se guardó nada.');
     if (razon.length < 3) throw new Error('Factura: falta la razón social de la empresa. No se guardó nada.');
     return { tipo: 'factura', ruc, razon };
   }
@@ -33526,6 +33551,7 @@ function _npCpeDatos() {
 }
 function _npCpeReset() {
   _npCpe = { tipo: '', tocado: false };
+  { const inf = document.getElementById('np-cpe-rucinfo'); if (inf) inf.textContent = ''; }
   ['np-cpe-ruc', 'np-cpe-razon'].forEach(x => { const e = document.getElementById(x); if (e) { e.value = ''; e.style.borderColor = ''; } });
   const n = document.getElementById('np-cpe-nota'); if (n) n.textContent = 'se marca solo al poner el pago';
   _npCpePintar();
