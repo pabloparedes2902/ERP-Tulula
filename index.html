@@ -54243,9 +54243,47 @@ startAuth();
     catch (e) { toast(e.message, 'err'); }
   };
 
-  // ── Caja chica: cuadre automatico ──
+  // ── Caja chica v2 · CAJA_V2_30NOV (Pablo): fondo fijo S/1.500 a cargo de Stephanie · gastos con subcategoría → Liquidar → Recargar ──
+  //    Referente: fondo fijo (imprest) — la recarga repone exactamente lo liquidado y la caja vuelve al fondo. La recarga NO es egreso.
   async function _egrCaja(){
     const c = document.getElementById('egr-cuerpo');
+    let d = null;
+    try { d = await _egrRpc('caja_chica_v2', {}); }
+    catch (e) { c.innerHTML = '<div class="egr-err">' + _egrEsc(e.message) + '</div>'; return; }
+    const edita = _egrPuedoEditar(), admin = _egrSoyAdmin(), G = d.gastos || [], L = d.liquidaciones || [];
+    const k = (v, t, col) => '<div class="egr-kpi"><b' + (col ? ' style="color:' + col + '"' : '') + '>' + v + '</b><span>' + t + '</span></div>';
+    c.innerHTML = '<div class="egr-kpis">' + k(_egrSoles(d.fondo), 'Fondo · ' + _egrEsc(d.custodio)) + k(_egrSoles(d.sin_liquidar), 'Gastado sin liquidar') +
+        k(_egrSoles(d.por_recargar), 'Liquidado por recargar', Number(d.por_recargar) > 0 ? 'var(--am)' : '') +
+        k(_egrSoles(d.en_caja), 'Debe haber en caja', Number(d.en_caja) < 0 ? 'var(--rd)' : 'var(--gn)') + '</div>' +
+      '<div class="card" style="padding:14px;margin-bottom:12px"><div style="display:flex;align-items:center;gap:12px;margin-bottom:8px"><div class="ui-blo">Gastos sin liquidar</div><span style="flex:1"></span>' +
+        (edita && G.length ? '<button class="btn bp bs" onclick="_ccLiquidar(' + G.length + ',' + Number(d.sin_liquidar) + ')">Liquidar ' + G.length + ' gasto' + (G.length > 1 ? 's' : '') + ' · ' + _egrSoles(d.sin_liquidar) + '</button>' : '') + '</div>' +
+        (G.length ? '<div class="tt-w"><table class="tt"><thead><tr><th>Fecha</th><th>Concepto</th><th>Subcategoría</th><th class="n">Monto</th><th></th></tr></thead><tbody>' +
+          G.map(g => '<tr><td>' + _egrEsc(String(g.fecha).slice(0, 10)) + '</td><td>' + _egrEsc(g.concepto) + '</td><td>' + _egrEsc(g.subcategoria || '—') + '</td><td class="n">' + _egrSoles(g.monto) + '</td><td>' +
+            (g.foto_path ? '<button class="egr-ico" title="Ver la foto" onclick="_egrVerFoto(\'' + _egrEsc(g.foto_path) + '\')">📎</button>' : '') + '</td></tr>').join('') + '</tbody></table></div>'
+          : '<div class="ui-nota">Sin gastos pendientes. Cada gasto se registra en «Registrar» con «Se pagó desde: CAJA CHICA».</div>') + '</div>' +
+      '<div class="card" style="padding:14px"><div class="ui-blo" style="margin-bottom:8px">Liquidaciones</div>' +
+        (L.length ? '<div class="tt-w"><table class="tt"><thead><tr><th>N.º</th><th>Del</th><th>Al</th><th class="n">Gastos</th><th class="n">Monto</th><th>Por subcategoría</th><th>Estado</th><th></th></tr></thead><tbody>' +
+          L.map(l => '<tr><td>' + Number(l.id) + '</td><td>' + _egrEsc(String(l.desde || '').slice(0, 10)) + '</td><td>' + _egrEsc(String(l.hasta || '').slice(0, 10)) + '</td><td class="n">' + Number(l.n_gastos) + '</td><td class="n">' + _egrSoles(l.monto) + '</td>' +
+            '<td style="font-size:12px;color:var(--mu)">' + Object.entries(l.detalle || {}).sort((a, b) => b[1] - a[1]).map(x => _egrEsc(x[0]) + ' ' + _egrSoles(x[1])).join(' · ') + '</td>' +
+            '<td style="color:' + (l.recargada_at ? 'var(--gn)' : 'var(--am)') + '">' + (l.recargada_at ? 'Recargada' : 'Por recargar') + '</td>' +
+            '<td>' + (admin && !l.recargada_at ? '<button class="btn bs bp" onclick="_ccRecargar(' + Number(l.id) + ',' + Number(l.monto) + ')">Recargar</button>' : '') + '</td></tr>').join('') + '</tbody></table></div>'
+          : '<div class="ui-nota">Todavía no hay liquidaciones.</div>') + '</div>' +
+      '<details style="margin-top:12px"><summary class="ui-nota" style="cursor:pointer">Lotes del Drive (antes del ' + _egrEsc(String(d.desde).slice(0, 10)) + ')</summary><div id="egr-caja-vieja" class="ui-nota">Cargando…</div></details>';
+    const det = c.querySelector('details'); if (det) det.addEventListener('toggle', () => { if (det.open) _egrCajaVieja(); }, { once: true });
+  }
+  window._ccLiquidar = async function(n, monto){
+    if (!(await npConfirm('¿Liquidar ' + n + ' gasto' + (n > 1 ? 's' : '') + ' de caja chica por ' + _egrSoles(monto) + '?'))) return;
+    try { const r = await _egrRpc('caja_chica_liquidar', {}); toast('Liquidación ' + r.id + ' · ' + _egrSoles(r.monto), 'ok'); _egrCaja(); }
+    catch (e) { toast(e.message, 'err'); }
+  };
+  window._ccRecargar = async function(id, monto){
+    if (!(await npConfirm('¿Registrar la recarga de ' + _egrSoles(monto) + ' (liquidación ' + id + ')? La caja vuelve al fondo.'))) return;
+    try { await _egrRpc('caja_chica_recargar', { p_id: id, p_origen: '' }); toast('Recarga registrada', 'ok'); _egrCaja(); }
+    catch (e) { toast(e.message, 'err'); }
+  };
+  // ── Caja chica: cuadre automatico (lotes del Drive, solo consulta) ──
+  async function _egrCajaVieja(){
+    const c = document.getElementById('egr-caja-vieja'); if (!c) return;
     let d = null;
     try { d = await _egrRpc('caja_chica_estado', {}); }
     catch (e) { c.innerHTML = '<div class="egr-err">' + _egrEsc(e.message) + '</div>'; return; }
