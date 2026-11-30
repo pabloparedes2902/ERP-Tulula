@@ -1100,6 +1100,20 @@ input[type="number"]{-moz-appearance:textfield;appearance:textfield}
           <button class="btn bg bs" id="btn-pago">+ Agregar pago</button>
         </div>
         <div id="np-pagos"></div>
+        <!-- CPE_NP_30NOV (Pablo) · comprobante SUNAT: boleta marcada sola si se pagó a BCP, tarjeta, ANA EMPRESA o PABLO EMPRESA; factura pide RUC -->
+        <div id="np-cpe" style="margin-top:12px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <label style="font-size:11px;font-weight:500;color:var(--mu);text-transform:uppercase;letter-spacing:.4px;margin:0">Comprobante</label>
+            <button type="button" class="btn bg bs" id="np-cpe-boleta" onclick="npCpeElegir('boleta')">🧾 Boleta</button>
+            <button type="button" class="btn bg bs" id="np-cpe-factura" onclick="npCpeElegir('factura')">🏢 Factura</button>
+            <button type="button" class="btn bg bs" id="np-cpe-ninguno" onclick="npCpeElegir('ninguno')">Sin comprobante</button>
+            <span id="np-cpe-nota" class="ui-nota"></span>
+          </div>
+          <div class="fr" id="np-cpe-fac" style="display:none;margin-top:8px">
+            <div class="fg"><label>RUC</label><input id="np-cpe-ruc" type="text" inputmode="numeric" maxlength="11" placeholder="20xxxxxxxxx" oninput="npCpeRuc()"></div>
+            <div class="fg"><label>Razón social</label><input id="np-cpe-razon" type="text" placeholder="Se completa sola con el RUC"></div>
+          </div>
+        </div>
         <hr class="sep">
         <!-- 22. Fecha envío + 23. Estado pedido -->
         <div class="fr">
@@ -33169,6 +33183,7 @@ function npAddPago() {
   const fSel = document.createElement('select'); fSel.className = 'np-pf';
   mOpts('FORMA PAGO').forEach(v => { const o = document.createElement('option'); o.textContent = v; fSel.appendChild(o); });
   fFg.innerHTML = '<label>Forma de pago</label>'; fFg.appendChild(fSel);
+  fSel.addEventListener('change', () => { try { npCpeSugerir(); } catch (_) {} });   // CPE_NP_30NOV
 
   const dFg = document.createElement('div'); dFg.className = 'fg';
   const dInp = document.createElement('input'); dInp.type = 'date'; dInp.value = hoyLima(); dInp.className = 'np-pfe';
@@ -33462,7 +33477,62 @@ function _npEgAviso(sub){
 document.addEventListener('input', ev => { try { if (ev.target && ev.target.closest && ev.target.closest('#np-tels, #np-dnum')) npCalc(); } catch (_) {} });
 document.addEventListener('change', ev => { try { if (ev.target && (ev.target.id === 'np-canal' || ev.target.id === 'np-origen')) npCalc(); } catch (_) {} });
 // ── CÁLCULO ───────────────────────────────────────────────
+
+/* CPE_NP_30NOV · sección Comprobante de Nuevo pedido. La regla de Pablo: boleta marcada sola si algún pago entró a
+   BCP, TARJETA CREDITO, ANA EMPRESA o PABLO EMPRESA; si no, «Sin comprobante». Factura = la clienta la pide (RUC).
+   El comprobante se emite recién cuando el pedido queda pagado completo, por el total del pedido. */
+const CPE_FORMAS_BOLETA = ['BCP', 'TARJETA CREDITO', 'ANA EMPRESA', 'PABLO EMPRESA'];
+let _npCpe = { tipo: '', tocado: false };
+function _rucValido(r) {
+  r = String(r || '');
+  if (!/^(10|15|16|17|20)\d{9}$/.test(r)) return false;
+  const f = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]; let s = 0; for (let i = 0; i < 10; i++) s += +r[i] * f[i];
+  let d = 11 - (s % 11); if (d === 10) d = 0; if (d === 11) d = 1; return d === +r[10];
+}
+function _npCpePintar() {
+  ['boleta', 'factura', 'ninguno'].forEach(t => { const b = document.getElementById('np-cpe-' + t); if (b) b.classList.toggle('bp', _npCpe.tipo === t); });
+  const fac = document.getElementById('np-cpe-fac'); if (fac) fac.style.display = _npCpe.tipo === 'factura' ? '' : 'none';
+}
+function npCpeSugerir() {
+  if (_npCpe.tocado) return;
+  const formas = [...document.querySelectorAll('#np-pagos .pbox')].filter(d => (parseFloat((d.querySelector('.np-pm') || {}).value) || 0) > 0)
+    .map(d => String((d.querySelector('.np-pf') || {}).value || '').toUpperCase().trim());
+  const hit = formas.find(f => CPE_FORMAS_BOLETA.includes(f));
+  _npCpe.tipo = formas.length ? (hit ? 'boleta' : 'ninguno') : '';
+  const n = document.getElementById('np-cpe-nota');
+  if (n) n.textContent = !formas.length ? 'se marca solo al poner el pago' : hit ? 'marcada por pago ' + hit : 'pago a ' + formas[0] + ': sin comprobante';
+  _npCpePintar();
+}
+function npCpeElegir(t) {
+  _npCpe.tipo = t; _npCpe.tocado = true;
+  const n = document.getElementById('np-cpe-nota'); if (n) n.textContent = t === 'factura' ? 'escribe el RUC de la empresa' : 'elegido a mano';
+  _npCpePintar();
+  if (t === 'factura') { const r = document.getElementById('np-cpe-ruc'); if (r) r.focus(); }
+}
+async function npCpeRuc() {
+  const i = document.getElementById('np-cpe-ruc'), z = document.getElementById('np-cpe-razon'); if (!i) return;
+  i.value = i.value.replace(/\D/g, '').slice(0, 11);
+  const ok = _rucValido(i.value); i.style.borderColor = i.value.length === 11 ? (ok ? 'var(--gn)' : 'var(--rd)') : '';
+  if (ok && z && !z.value.trim()) { try { const r = await _erpRpc('ruc_conocido', { p_ruc: i.value }); if (r && !z.value.trim()) z.value = r; } catch (_) {} }
+}
+function _npCpeDatos() {
+  if (_npCpe.tipo === 'factura') {
+    const ruc = String((document.getElementById('np-cpe-ruc') || {}).value || '').trim(), razon = String((document.getElementById('np-cpe-razon') || {}).value || '').trim();
+    if (!_rucValido(ruc)) throw new Error('Factura: el RUC no es válido (11 dígitos, empieza con 10 o 20). No se guardó nada.');
+    if (razon.length < 3) throw new Error('Factura: falta la razón social de la empresa. No se guardó nada.');
+    return { tipo: 'factura', ruc, razon };
+  }
+  return _npCpe.tipo ? { tipo: _npCpe.tipo } : null;
+}
+function _npCpeReset() {
+  _npCpe = { tipo: '', tocado: false };
+  ['np-cpe-ruc', 'np-cpe-razon'].forEach(x => { const e = document.getElementById(x); if (e) { e.value = ''; e.style.borderColor = ''; } });
+  const n = document.getElementById('np-cpe-nota'); if (n) n.textContent = 'se marca solo al poner el pago';
+  _npCpePintar();
+}
+
 function npCalc() {
+  try { npCpeSugerir(); } catch (_) {}   // CPE_NP_30NOV
   let sub = 0;
   document.querySelectorAll('#np-prendas .pbox').forEach(d => {
     sub += (parseFloat(d.querySelector('.np-cant').value) || 0) * (parseFloat(d.querySelector('.np-prec').value) || 0);
@@ -33869,6 +33939,7 @@ async function npGuardar() {
       saldosFavor: (_npSaldos.applyFavor || []).slice(),
       saldosDevs: (_npSaldos.applyDevs || []).slice(),
       saldosPendiente: (_npSaldos.applyPendiente || []).slice(),
+      cpe: (NP.modo !== 'agregar') ? _npCpeDatos() : null,   // CPE_NP_30NOV
       cuponFoto: (typeof _npCupon === 'object' && _npCupon.aplicado) || '',
       ptsCanje: (typeof _npPts === 'object' && _npPts.canje) ? { email: _npPts.email, puntos: _npPts.canje } : null,   // PUNTOS_CANJE_26NOV   // 19-nov · cupón de foto aplicado
       label: cliBase.NombreApellido || 'pedido',
@@ -34091,6 +34162,7 @@ async function _npProcessSaveQueue() {
       _npUpdateSaveIndicator();
       try { _waAvisoGuardado('pedido', String(nroReal || job.nroPedBase || ''), job.modo === 'agregar' ? 'AGREGA' : ''); } catch(_){}   // 22-oct · 📲 WhatsApp
       if (job.ptsCanje) _erpRpc('puntos_canjear', { p_email: job.ptsCanje.email, p_nro: String(nroReal || job.nroPedBase || ''), p_puntos: job.ptsCanje.puntos }).then(r => { if (r !== 'ok' && r !== 'ya') toast('El pedido se guardó, pero los puntos no se descontaron: ' + r, 'warn'); }).catch(e => toast('El pedido se guardó, pero los puntos no se descontaron: ' + e.message, 'warn'));   // PUNTOS_CANJE_26NOV
+      if (job.cpe && nroReal) _erpRpc('comprobante_marcar', { p_nro: String(nroReal), p_tipo: job.cpe.tipo, p_ruc: job.cpe.ruc || null, p_razon: job.cpe.razon || null }).then(r => { if (r !== 'ok') toast('El pedido se guardó, pero el comprobante no quedó marcado: ' + r, 'warn'); }).catch(e => toast('El pedido se guardó, pero el comprobante no quedó marcado: ' + e.message, 'warn'));   // CPE_NP_30NOV
       if (job.cuponFoto) _resRpc('resena_cupon_usar_erp', { p_cupon: job.cuponFoto, p_pedido: String(nroReal || job.nroPedBase || '') }).catch(e => toast('El pedido se guardó, pero el cupón ' + job.cuponFoto + ' no quedó marcado como usado: ' + e.message, 'err'));   // 19-nov · cupón de foto
       // PERF v12 — convertir el provisional en REAL al instante (sin esperar al polling).
       try {
@@ -36029,6 +36101,7 @@ function npLimpiar() {
   // pedido perdido en silencio, peor que el duplicado que esto vino a evitar.
   // Acá el formulario se vacía: de acá en adelante es un pedido distinto.
   _npNuevoToken();
+  try { _npCpeReset(); } catch (_) {}   // CPE_NP_30NOV
   // RECOJO: reset (desmarca y reactiva los campos de dirección).
   const _rc = document.getElementById('np-recojo'); if (_rc) { _rc.checked = false; _npRecojoToggle(); }
   const adEl=document.getElementById('np-autodetect'); if(adEl){adEl.style.display='none';adEl.innerHTML='';}
