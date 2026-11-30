@@ -14582,7 +14582,8 @@ const DASH_AZUL = 'var(--bl,#4ea1ff)';
 let _dashSerie = null, _dashMet = 'monto', _dashSub = 't';
 async function _dashSerieCargar(anio){
   if (typeof window._egrRpc !== 'function') return;
-  try { _dashSerie = { anio: anio, d: await window._egrRpc('dash_cobrado_serie', { p_anio: anio }) }; } catch (e) { const z = document.getElementById('dash-sec-meses'); if (z) z.innerHTML = '<div class="empty">Sin datos</div>'; return; }
+  try { let _d; try { _d = await window._egrRpc('dash_cobrado_serie', { p_anio: anio }); } catch (_e1) { await new Promise(r => setTimeout(r, 3000)); _d = await window._egrRpc('dash_cobrado_serie', { p_anio: anio }); }   /* 30-nov · un reintento si la base tardó (vio «Sin datos» con la base ocupada) */
+    _dashSerie = { anio: anio, d: _d }; } catch (e) { const z = document.getElementById('dash-sec-meses'); if (z) z.innerHTML = '<div class="empty">Sin datos</div>'; return; }
   _dashSeriePintar();
 }
 window._dashSerieMet = function(k){ _dashMet = k; _dashSeriePintar(); };
@@ -14594,7 +14595,7 @@ function _dashProm12(segs, met) {
   const meses = []; for (let i = 1; i <= 12; i++) { const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1); meses.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
   const D = {}; [(_dashSerie && _dashSerie.d) || [], ...Object.values(_dashSerieAnt)].forEach(a => (a || []).forEach(x => D[x.mes] = x));
   [...new Set(meses.map(m => +m.slice(0, 4)))].filter(a => !(_dashSerie && _dashSerie.anio === a) && !_dashSerieAnt[a]).forEach(a => { _dashSerieAnt[a] = []; window._egrRpc('dash_cobrado_serie', { p_anio: a }).then(d => { _dashSerieAnt[a] = d || []; _dashSeriePintar(); }).catch(() => {}); });
-  const tk = met === 'ticket', con = meses.filter(m => D[m]);
+  const tk = met === 'ticket', con = meses.filter(m => D[m] && segs.some(sg => D[m][sg[0]] && +D[m][sg[0]][met]));   /* meses sin datos en la base (antes de 2026) no cuentan */
   if (!con.length) return '';
   const suma = k => con.reduce((s, m) => s + (D[m][k] ? (+D[m][k][met] || 0) : 0), 0);
   const tot = segs.reduce((s, sg) => s + suma(sg[0]), 0);
@@ -14605,18 +14606,19 @@ function _dashProm12(segs, met) {
 function _dashPromTot(segs, met) {
   const hoy = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Lima' })), D = {};
   [(_dashSerie && _dashSerie.d) || [], ...Object.values(_dashSerieAnt)].forEach(a => (a || []).forEach(x => D[x.mes] = x));
-  const tk = met === 'ticket', v = [];
+  const tk = met === 'ticket', v = []; _dashPromTot.n = 0;
   for (let i = 1; i <= 12; i++) { const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1), x = D[d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')]; if (!x) continue;
-    const s = segs.map(sg => x[sg[0]] ? (+x[sg[0]][met] || 0) : 0); v.push(tk ? Math.max(...s) : s.reduce((a, c) => a + c, 0)); }
-  return v.length ? v.reduce((a, c) => a + c, 0) / v.length : 0;
+    const s = segs.map(sg => x[sg[0]] ? (+x[sg[0]][met] || 0) : 0); if (!s.some(Boolean)) continue; v.push(tk ? Math.max(...s) : s.reduce((a, c) => a + c, 0)); }
+  _dashPromTot.n = v.length; return v.length ? v.reduce((a, c) => a + c, 0) / v.length : 0;
 }
 function _dashLinea(segs, met, mx, H, et) {
   const c = document.getElementById('dash-mes-barras'), lb = c && c.querySelector('.dm-mes'), avg = _dashPromTot(segs, met); if (!lb || !avg) return;
   const base = c.getBoundingClientRect().bottom - lb.getBoundingClientRect().top + 3; if (base <= 3) return;
   const l = document.createElement('div');
-  l.style.cssText = 'position:absolute;left:0;right:0;bottom:' + Math.round(base + Math.min(avg / mx, 1) * H) + 'px;border-top:1px dashed var(--tx);opacity:.55;pointer-events:none';
-  l.innerHTML = '<span style="position:absolute;right:0;bottom:2px;font-size:11px;color:var(--tx)">Prom. 12 meses ' + (et(avg) || '0') + '</span>';
-  l.title = 'Promedio de los últimos 12 meses cerrados'; c.appendChild(l);
+  l.style.cssText = 'position:absolute;left:0;right:0;bottom:' + Math.round(base + Math.min(avg / mx, 1) * H) + 'px;border-top:2px dashed var(--tx);opacity:.75;pointer-events:none';
+  l.title = 'Promedio de los últimos ' + _dashPromTot.n + ' meses cerrados'; c.appendChild(l);
+  const nt = document.createElement('div'); nt.className = 'ui-nota'; nt.style.cssText = 'text-align:right;margin-top:6px';
+  nt.innerHTML = '<span style="letter-spacing:-1px">╌╌</span> Promedio últimos ' + _dashPromTot.n + ' meses cerrados: <b style="color:var(--tx)">' + (et(avg) || '0') + '</b>'; c.parentNode.appendChild(nt);
 }
 function _dashSeriePintar(){
   const z = document.getElementById('dash-sec-meses'), b = document.getElementById('dash-mes-met'); if (!z || !_dashSerie) return;
