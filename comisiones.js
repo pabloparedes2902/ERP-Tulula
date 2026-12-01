@@ -2356,7 +2356,7 @@ function pintarHist() {
   var niveles = (d.niveles && d.niveles.length) ? d.niveles : [];
   var titulo = 'Margen del equipo · ' + (d.gran === 'day' ? 'por día' : 'por mes');
 
-  z.innerHTML = '<div class="card">' +
+  z.innerHTML = '<div class="card com-margen">' +
     '<div class="ct">' + titulo + '</div>' +
     graficoBarras(filas, niveles, titulo) +
   '</div>';
