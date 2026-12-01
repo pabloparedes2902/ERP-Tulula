@@ -194,8 +194,13 @@ function comApi(op, args) {
       });
   }
   if (op === 'reglasLog') {
+    /* VIA_RAPIDA_REGLAS_1DIC (Pablo) · el historial viejo de la hoja tardaba ~10 s por Apps Script y frenaba Comisiones.
+       Ahora sale de una copia guardada en el celular/computadora (se renueva sola cada 7 días, en segundo plano). */
+    var _rlK = 'com_reglaslog_apps', _rlC = null; try { _rlC = JSON.parse(localStorage.getItem(_rlK) || 'null'); } catch (_) {}
+    var _rlVieja = !_rlC || (Date.now() - (_rlC.ts || 0) > 7 * 86400000);
+    if (_rlVieja) setTimeout(function () { comApiApps(op, args).then(function (x) { try { if (Array.isArray(x)) localStorage.setItem(_rlK, JSON.stringify({ ts: Date.now(), v: x })); } catch (_) {} }).catch(function () {}); }, 20000);
     return Promise.all([_comOfRpc('comisiones_bitacora_reglas', { p_limite: args.limite || 10 }),
-                        comApiApps(op, args).catch(function () { return []; })]).then(function (r) {
+                        Promise.resolve(_rlC && Array.isArray(_rlC.v) ? _rlC.v : [])]).then(function (r) {
       if (Array.isArray(r[0])) COMOF.logOf = r[0];
       return (Array.isArray(r[0]) ? r[0].map(function (l) { return Object.assign({ __of: true }, l); }) : [])
         .concat(Array.isArray(r[1]) ? r[1] : []);
