@@ -1086,6 +1086,8 @@ input[type="number"]{-moz-appearance:textfield;appearance:textfield}
           <div class="fg"><label>Canal *</label><select id="np-canal"><option value="">— Elegir canal —</option></select></div>
           <div class="fg"><label>Origen *</label><select id="np-origen"><option value="">— Elegir origen —</option></select></div>
         </div>
+        <!-- TIKTOK_LIVE_1DIC (Pablo) · si es TikTok Live: de qué live salió la compra (ya trae tiktoker, número y día). Un solo campo. -->
+        <div class="fr1 fg" id="np-live-fila" style="display:none"><label>Live de TikTok *</label><select id="np-live"><option value="">— Elegir el live —</option></select><div class="ml" style="font-size:12px;margin-top:3px">Si compró en el live de ayer y pagó hoy, elige el de ayer.</div></div>
         <!-- 13. Asesora -->
         <div class="fr1 fg"><label>Asesora</label><select id="np-asesora"><option value="">— Elegir asesora —</option></select></div>
         <hr class="sep">
@@ -33679,6 +33681,7 @@ function _pagoEsEfectivo(forma) { return /^EFECTIVO/i.test(String(forma || '').t
 // Vale vacío o «N/A» (la clienta no tiene); si escriben algo con forma de correo, tiene que estar completo.
 function _correoMalo(v) { v = String(v == null ? '' : v).trim(); if (!v || /^(n\/?a|na|no tiene|sin correo|-+)$/i.test(v)) return false; return !/^[^@\s\/]+@[^@\s\/]+\.[a-z]{2,}$/i.test(v); }
 async function npGuardar() {
+  if (typeof _npEsLive === 'function' && _npEsLive() && Array.isArray(_npLives) && _npLives.length && !_npLiveValor()) { toast('Elige de qué live de TikTok salió la compra', 'err'); try { document.getElementById('np-live').focus(); } catch (_) {} return; }   /* TIKTOK_LIVE_1DIC */
   const prendas = [...document.querySelectorAll('#np-prendas .pbox')];
   const pagos   = [...document.querySelectorAll('#np-pagos .np-pm')].filter(i => parseFloat(i.value) > 0);
 
@@ -34033,6 +34036,7 @@ async function npGuardar() {
     // El formulario se libera AL INSTANTE — el guardado real ocurre en background.
     if (NP.modo !== 'agregar' && String(_cliSnap.Courier || '').trim().toUpperCase() === 'OLVA' && !_npEnt) { try { toast('Olva: elige 🏢 Agencia o 🏠 Domicilio antes de guardar.', 'warn'); } catch(_){} return; }   // ENTREGA_26NOV
     const job = {
+      _live: (typeof _npLiveValor === 'function' ? _npLiveValor() : ''),   // TIKTOK_LIVE_1DIC
       modo: NP.modo,
       nroPedBase: NP.nroPedBase,
       cliBase: cliBase,
@@ -34263,6 +34267,7 @@ async function _npProcessSaveQueue() {
     const _cronTot = _cronAbrir('pedido.guardar', job.modo === 'agregar' ? 'agregar' : 'nuevo');
     try {
       const nroReal = await _npExecuteSave(job);
+      if (nroReal && job && job._live) { try { await window._egrRpc('tiktok_live_asignar', { p_nro: String(nroReal), p_live: job._live }); } catch (e) { try { toast('El pedido #' + nroReal + ' se guardó, pero no se pudo marcar su live de TikTok', 'err'); } catch (_) {} } }   /* TIKTOK_LIVE_1DIC · después de guardar, el pedido queda unido a su live */
       _cronCerrar(_cronTot, true);
       _npSaveQueue.shift(); // éxito → quitar de la cola
       _npQueuePersist();
@@ -55176,6 +55181,23 @@ async function appHoyPintar() {
   document.addEventListener('mouseover', e => { if (!arr) return; const td = celda(e); if (!td) return; fin = pos(td); pintar(); });
   document.addEventListener('mouseup', () => { arr = false; });
 })();
+
+/* TIKTOK_LIVE_1DIC (Pablo) · Nuevo pedido: con Canal TikTok + Origen Live aparece «Live de TikTok» (lives de los últimos 7 días, el más reciente marcado) */
+let _npLives = null, _npLivesAt = 0;
+function _npEsLive(){ const c = String((document.getElementById('np-canal') || {}).value || '').toUpperCase(), o = String((document.getElementById('np-origen') || {}).value || '').toUpperCase(); return /TIK/.test(c) && /LIVE/.test(o); }
+function _npLiveValor(){ return _npEsLive() ? String((document.getElementById('np-live') || {}).value || '') : ''; }
+async function _npLiveRefrescar(){
+  const fila = document.getElementById('np-live-fila'), sel = document.getElementById('np-live'); if (!fila || !sel) return;
+  if (!_npEsLive()) { fila.style.display = 'none'; return; }
+  fila.style.display = '';
+  if (!_npLives || Date.now() - _npLivesAt > 300000) { try { if (window._egrListo) await window._egrListo(); _npLives = await window._egrRpc('tiktok_lives_recientes', {}); _npLivesAt = Date.now(); } catch (e) { _npLives = _npLives || []; } }
+  const prev = sel.value, L = Array.isArray(_npLives) ? _npLives : [];
+  const cap = s => String(s || '').charAt(0) + String(s || '').slice(1).toLowerCase();
+  sel.innerHTML = '<option value="">' + (L.length ? '— Elegir el live —' : 'Aún no hay lives cargados (Ventas › TikTok Live)') + '</option>' + L.map(l => '<option value="' + l.id + '">' + l.dia + ' · Live ' + l.numero + ' · ' + cap(l.tiktoker) + (l.hora ? ' ' + l.hora : '') + '</option>').join('');
+  sel.value = prev && L.some(l => l.id === prev) ? prev : (L[0] ? L[0].id : '');
+}
+document.addEventListener('change', e => { if (e.target && (e.target.id === 'np-canal' || e.target.id === 'np-origen')) setTimeout(_npLiveRefrescar, 50); });
+setInterval(() => { try { const pg = document.getElementById('pg-nuevo'); if (pg && pg.offsetParent !== null) { const f = document.getElementById('np-live-fila'); if (f && (f.style.display === 'none') === _npEsLive()) _npLiveRefrescar(); } } catch (_) {} }, 1500);
 </script>
 <!-- ============ FIN CAMPANA DE ESPERA ============ -->
 
