@@ -4872,11 +4872,19 @@ function _comOfDias(desde, hasta) {
   if (t && t.dias && hasta <= finQs) return Promise.resolve(_comOfFiltrarDias(t.dias, desde, hasta));
   var k = desde + '|' + hasta;
   if (COMOF.res[k]) return Promise.resolve(COMOF.res[k]);
-  return _comOfRpc('comisiones_resumen', { p_desde: desde, p_hasta: hasta }).then(function (r) {
+  /* COM_RESUMEN_RAPIDO_1DIC (Pablo) · copia de 10 min en la base (0,15 s); si esa función no está, el cálculo de siempre.
+     Y si la pantalla pide el mismo rango varias veces a la vez, se hace UNA sola consulta. */
+  COMOF.resP = COMOF.resP || {};
+  if (COMOF.resP[k]) return COMOF.resP[k];
+  var args = { p_desde: desde, p_hasta: hasta };
+  return (COMOF.resP[k] = _comOfRpc('comisiones_resumen_rapido', args).then(function (r) {
+    return (r && r.dias) ? r : _comOfRpc('comisiones_resumen', args);
+  }).then(function (r) {
+    delete COMOF.resP[k];
     if (!r || !r.dias) return null;
     COMOF.res[k] = r.dias;
     return r.dias;
-  });
+  }, function (e) { delete COMOF.resP[k]; throw e; }));
 }
 
 function _comOfPeriodo(r, year, q, seq) {
