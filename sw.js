@@ -10,7 +10,7 @@
 //
 // Versionado: subí SW_VERSION cuando cambies estrategias para forzar invalidación.
 // ══════════════════════════════════════════════════════════════
-const SW_VERSION = 'tulula-20261130-214358';
+const SW_VERSION = 'tulula-20261130-221151';
 const CACHE_STATIC  = 'tulula-static-' + SW_VERSION;
 const CACHE_RUNTIME = 'tulula-runtime-' + SW_VERSION;
 // VR_CARGA02_2NOV · interruptor: false = vuelve el network-first de siempre (baja el index.html entero en cada apertura).
@@ -77,6 +77,16 @@ self.addEventListener('activate', event => {
 // ── FETCH ─────────────────────────────────────────────────────
 self.addEventListener('fetch', event => {
   const req = event.request;
+  // COMPARTIR_EGRESO_30NOV (Pablo) · Android: «Compartir» una captura → «Tulula Equipo» → llega a Egresos › Registrar con la foto puesta
+  if (req.method === 'POST' && /[?&]share=egreso/.test(req.url)) {
+    event.respondWith((async () => {
+      try { const fd = await req.formData(); const f = fd.get('foto');
+        if (f) { const c = await caches.open('tulula-compartido'); await c.put('./compartido-egreso', new Response(f, { headers: { 'Content-Type': f.type || 'image/jpeg', 'X-Nombre': encodeURIComponent(f.name || 'captura.jpg') } })); }
+      } catch (_) {}
+      return Response.redirect('./?app=1&compartido=egreso', 303);
+    })());
+    return;
+  }
   if (req.method !== 'GET') return;
   let url;
   try { url = new URL(req.url); } catch (_) { return; }
