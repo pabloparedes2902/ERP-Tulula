@@ -37739,7 +37739,7 @@ const COLOR_PALETTE = [
 // por detrás (nadie espera): así la hoja Colores y la base quedan iguales con COLORES_SOLO_BASE en SI o en NO.
 // REVERSA: VR_VAR_COLORES = false y publicar → vuelve a Apps Script tal cual.
 const VR_VAR_COLORES = true;
-function _abrirColorPicker(colorName, onApplied){
+function _abrirColorPicker(colorName, onApplied, ctx){
   colorName = String(colorName||'').trim();
   if (!colorName) { toast('Esta fila no tiene nombre de color','err'); return; }
   const key = colorName.toUpperCase().replace(/ /g,'_');
@@ -37760,6 +37760,11 @@ function _abrirColorPicker(colorName, onApplied){
     </div>
     <div style="font-size:11px;color:var(--mu);margin-bottom:12px">Aplica a todas las prendas "${esc(colorName)}" en todo el ERP.</div>
     <button id="cp-apply" class="btn bp" style="width:100%">Aplicar color</button>
+    ${ctx && ctx.prenda ? `<div style="border-top:1px solid var(--bd);margin-top:14px;padding-top:12px">
+      <div style="font-size:12px;font-weight:600;margin-bottom:6px">✏️ Renombrar «${esc(colorName)}» de ${esc(ctx.prenda)} ${esc(ctx.diseno)}</div>
+      <div style="display:flex;gap:6px"><input id="cp-ren" type="text" placeholder="Nombre nuevo del color" style="flex:1;padding:7px 10px;background:var(--bg3);border:1px solid var(--bd);border-radius:var(--r);color:var(--tx);text-transform:uppercase">
+      <button id="cp-ren-ver" class="btn bs">Ver qué cambia</button></div>
+      <div id="cp-ren-res" style="font-size:12px;margin-top:8px"></div></div>` : ''}
   </div>`;
   document.body.appendChild(ov);
   const hexI=ov.querySelector('#cp-hex'), natI=ov.querySelector('#cp-native'), prev=ov.querySelector('#cp-prev');
@@ -37770,6 +37775,28 @@ function _abrirColorPicker(colorName, onApplied){
   const close=()=>ov.remove();
   ov.querySelector('#cp-x').addEventListener('click',close);
   ov.addEventListener('click',e=>{ if(e.target===ov) close(); });
+  /* RENOMBRAR_2DIC (Pablo) · cambiar el nombre de un color EN TODO EL ERP: primero muestra qué va a cambiar (ensayo), después lo aplica.
+     Base: public.sku_renombrar_color (PEGAR_EN_SUPABASE_renombrar_color_2dic.sql). Las prendas de un cambio abierto no se tocan y se avisan. */
+  const _rv = ov.querySelector('#cp-ren-ver');
+  if (_rv) _rv.addEventListener('click', async function(){
+    const nuevo = String(ov.querySelector('#cp-ren').value || '').trim().toUpperCase(), z = ov.querySelector('#cp-ren-res');
+    if (!nuevo) { z.textContent = 'Escribe el nombre nuevo'; return; }
+    const arg = { p_producto: ctx.prenda, p_diseno: ctx.diseno, p_de: colorName, p_a: nuevo };
+    try {
+      z.textContent = 'Revisando…';
+      const r = await window._egrRpc('sku_renombrar_color', Object.assign({ p_aplicar: false }, arg));
+      const bl = (r && r.bloqueadas_cambio_abierto) || [];
+      z.innerHTML = 'Se cambiará en: <b>' + r.productos + '</b> tallas de Productos · <b>' + r.pedidos + '</b> prendas de pedidos · <b>' + r.cambios + '</b> de cambios · <b>' + r.confeccion + '</b> de confección · <b>' + r.fallas + '</b> fallas · <b>' + r.fotos + '</b> fotos.'
+        + (bl.length ? '<div style="color:var(--am);margin-top:4px">No se tocan (cambio abierto): ' + bl.map(esc).join(' · ') + '</div>' : '')
+        + '<button id="cp-ren-ok" class="btn bp" style="width:100%;margin-top:8px">Renombrar «' + esc(colorName) + '» → «' + esc(nuevo) + '» en todo el ERP</button>';
+      z.querySelector('#cp-ren-ok').addEventListener('click', async function(){
+        this.disabled = true;
+        try { await window._egrRpc('sku_renombrar_color', Object.assign({ p_aplicar: true }, arg)); toast('Listo: «' + colorName + '» ahora es «' + nuevo + '» en todo el ERP', 'ok');
+          try { stData = null; _stLsDel(); } catch (_) {} close(); if (typeof onApplied === 'function') onApplied(); }
+        catch (e) { this.disabled = false; toast(String((e && e.message) || e), 'err'); }
+      });
+    } catch (e) { z.textContent = String((e && e.message) || e); }
+  });
   ov.querySelector('#cp-apply').addEventListener('click',async function(){
     const h=hexI.value.trim().toLowerCase();
     if(!_ok(h)){ toast('HEX inválido (usa #RRGGBB)','err'); return; }
@@ -39867,7 +39894,8 @@ function renderInv(el){
   el.querySelectorAll('.iv-color-edit').forEach(c=>c.addEventListener('click',(e)=>{
     if(e.target.closest('.st-drag-handle')) return; // el grip no abre el editor de color
     if(c.dataset.ivArrastrado){ delete c.dataset.ivArrastrado; return; } // fue un arrastre, no un click
-    _abrirColorPicker(c.dataset.col||'',()=>renderInv(el));
+    const _k=c.parentElement&&c.parentElement.querySelector('.iv-kardex');   /* RENOMBRAR_2DIC · el editor sabe de qué prenda y diseño es el color */
+    _abrirColorPicker(c.dataset.col||'',()=>renderInv(el), _k?{prenda:_k.dataset.pren, diseno:_k.dataset.dis}:null);
   }));
   // 4-sep-2026 — reordenar inline (Pablo): arrastrar la celda de Diseño o la píldora de
   // Color para reordenar. (v3, 4-sep-2026) — el drag nativo HTML5 (draggable=true +
@@ -54162,7 +54190,7 @@ startAuth();
       '<div class="egc-t">ANDROID (una sola vez)</div><ol><li>Abre el ERP en Chrome → menú ⋮ → <b>Instalar app</b> (o «Agregar a la pantalla de inicio»).</li><li>Entra con tu cuenta.</li><li>Desde ahí: en la captura toca <b>Compartir → Tulula Equipo</b>. Se abre Registrar con la foto puesta.</li></ol>' +
       '<div class="egc-t">IPHONE (una sola vez, 5 minutos)</div>' +
       '<ol><li>Toca <button class="btn bp" style="padding:3px 10px" onclick="_egrCelClave()">Crear mi clave</button> <span id="egc-k" style="margin-left:6px"></span></li>' +
-      '<li>En el iPhone abre <b>Atajos</b> → ➕ → nombre «Egreso Tulula». En ⓘ activa <b>Mostrar en hoja para compartir</b> (tipo: Imágenes).</li>' +
+      '<li><b>Sal del navegador</b> y abre la app <b>Atajos</b> del iPhone (ícono morado y rosado; si no la ves, búscala deslizando hacia abajo en la pantalla de inicio). Toca <b>＋</b> y ponle de nombre «Egreso Tulula». Agrega primero la acción <b>Recibir entrada</b> (o toca «Recibir … de <i>Ninguna parte</i>» si aparece) y elige <b>Hoja para compartir</b> · tipo <b>Imágenes</b>.</li>' +
       '<li>Agrega <b>Redimensionar imagen</b> (ancho 1600) → <b>Convertir imagen</b> a JPEG → <b>Codificar con Base64</b> (Saltos de línea: Ninguno).</li>' +
       '<li>Agrega <b>Obtener contenido de URL</b>: URL ' + cp(url) + ' · Método <b>POST</b> · Encabezados: <b>apikey</b> = ' + cp(SB_ANON) + ' · Cuerpo <b>JSON</b>: <b>p_clave</b> = tu clave · <b>p_b64</b> = «Texto codificado» · <b>p_tipo</b> = ' + cp('image/jpeg') + '</li>' +
       '<li>Agrega <b>Abrir URL</b>: ' + cp(abrir) + '</li>' +
