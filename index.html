@@ -17835,6 +17835,10 @@ async function _sbLibroDirecto(forzar) {
       const _rs = _raw[k] || [], tlab = {};
       _rs.forEach(function (r) { const t = TMAP_STOCK[r] || r; if (t !== r && _UNI.indexOf(r) < 0) tlab[t] = r; });
       const unica = _rs.length > 0 && _rs.every(function (r) { return _UNI.indexOf(r) >= 0; });
+      /* SPANS_TALLA_2DIC (Pablo) · talla doble/única = UNA celda que abarca sus tallas: U S..XL · C S..L · G XL..3XL · S/M S..M · L/XL L..XL */
+      const _SPN = { 'C':[1,3,'C'], 'G':[4,6,'G'], 'S/M':[1,2,'S/M'], 'L/XL':[3,4,'L/XL'] }, spans = [];
+      if (unica) spans.push({ i:1, f:4, lab:'U' });
+      else _rs.forEach(function (r) { const q = _SPN[r]; if (q && !spans.some(function (z) { return z.i <= q[1] && q[0] <= z.f; })) spans.push({ i:q[0], f:q[1], lab:q[2] }); });
       LIBRO_TSTD.forEach(function (t) {
         const x = d.tallas[t];
         const c  = (x && x.conf !== null && x.conf !== undefined) ? x.conf : undefined;
@@ -17849,7 +17853,7 @@ async function _sbLibroDirecto(forzar) {
       out.push({ diseno:d.dis, color:d.col, cat:d.cat || '', prenda:d.prenda,
                  tallas:LIBRO_TSTD, conf:conf, fallas:fallas, total:total,
                  vtas:vtas, stock:stock, fechaMs:d.fechaMs || 0,
-                 tlab:tlab, unica:unica });
+                 tlab:tlab, unica:unica, spans:spans });
     });
     out.sort(function (a, b) { return b.fechaMs - a.fechaMs; });
     return out;
@@ -39707,17 +39711,19 @@ function renderInv(el){
       // Bloques visibles (VIS)
       // 27-set-2026 (Pablo) · talla unica = UNA celda que abarca varias columnas
       // (correas S..XL; el resto de accesorios XS..3XL). Suma lo que haya en todas.
-      const _uni = !!d.unica;
-      const _uniCorrea = /^CORREA\b/i.test(String(d.prenda||''));
-      const _uIni = _uni ? (_uniCorrea ? 1 : 0) : -1, _uFin = _uni ? (_uniCorrea ? 4 : NT-1) : -1;
-      const _uSum = (o)=>{ if(!o) return undefined; let s, hay=false; TALLAS_STD.forEach(t=>{ const x=o[t]; if(x!==undefined&&x!==null){ hay=true; s=(s||0)+x; } }); return hay?s:undefined; };
+      const _spans = (d.spans && d.spans.length) ? d.spans : (d.unica ? [{ i:1, f:4, lab:'U' }] : []);   /* SPANS_TALLA_2DIC */
+      const _spIni = i => _spans.find(z => z.i === i), _spDentro = i => _spans.some(z => i > z.i && i <= z.f);
+      const _uni = _spans.length > 0;
+      let _sp = null;
+      const _uSum = (o)=>{ if(!o) return undefined; let s, hay=false; TALLAS_STD.forEach((t,j)=>{ if(_sp && (j<_sp.i || j>_sp.f)) return; const x=o[t]; if(x!==undefined&&x!==null){ hay=true; s=(s||0)+x; } }); return hay?s:undefined; };
       VIS.forEach(bi=>{
         TALLAS_STD.forEach((t,i)=>{
           const last=i===NT-1, sep=last?`border-right:${THK};`:'';
-          if(_uni && i>_uIni && i<=_uFin) return;   // ya la cubre la celda que abarca
-          const _span = (_uni && i===_uIni) ? (_uFin-_uIni+1) : 1;
+          if(_uni && _spDentro(i)) return;   // ya la cubre la celda que abarca
+          _sp = _uni ? (_spIni(i) || null) : null;
+          const _span = _sp ? (_sp.f-_sp.i+1) : 1;
           const _cs = _span>1 ? ` colspan="${_span}"` : '';
-          const _sepU = (_uni && i===_uIni && _uFin===NT-1) ? `border-right:${THK};` : sep;
+          const _sepU = (_sp && _sp.f===NT-1) ? `border-right:${THK};` : sep;
           let v, dash=false;
           if(_span>1){
             const tot=_uSum(d.total), cf=_uSum(d.conf);
@@ -39727,12 +39733,12 @@ function renderInv(el){
             else if(bi===3){ if(cf===undefined) dash=true; else v=_uSum(d.vtas)||0; }
             else { v=_uSum(d.stock); dash=(v===undefined); }
             const _hiU=(bi===4 && !dash) ? ` class="iv-stk-cell" data-pren="${esc(d.prenda)}" data-dis="${esc(d.diseno)}" data-colr="${esc(d.color)}" data-tal="" data-v="${v}" title="Doble clic: historial completo"` : '';
-            const _tU = (d.total&&d.total.M!==undefined)?'M':(TALLAS_STD.find(x=>d.total&&d.total[x]!==undefined)||'M');
+            const _tU = TALLAS_STD.slice(_sp.i,_sp.f+1).find(x=>d.total&&d.total[x]!==undefined) || ({U:'M',C:'M',G:'XL','S/M':'S','L/XL':'L'})[_sp.lab] || 'M';
             const _edU=(bi===0 && !_stYayMode)
-              ? ` class="iv-tot-cell" data-pren="${esc(d.prenda)}" data-dis="${esc(d.diseno)}" data-colr="${esc(d.color)}" data-tal="${_tU}" title="Talla única · doble clic: mover stock"`
+              ? ` class="iv-tot-cell" data-pren="${esc(d.prenda)}" data-dis="${esc(d.diseno)}" data-colr="${esc(d.color)}" data-tal="${_tU}" title="Talla ${_sp.lab} · doble clic: mover stock"`
               : '';
             if(dash) tr+=`<td data-ivg="${bi}" data-ivv="${dash?'':(v==null?'':v)}"${_edU||_hiU}${_cs} style="${STEMPTY}${TB}${P}${_sepU}${C}color:#6b7280">–</td>`;
-            else tr+=`<td data-ivg="${bi}" data-ivv="${dash?'':(v==null?'':v)}"${_edU||_hiU}${_cs} style="${dataSt}${TB}${P}${_sepU}${C}${_hiU?'cursor:zoom-in;':''}"><span style="font-size:11px;opacity:.75;margin-right:4px">U</span>${_capsula(v)}</td>`;
+            else tr+=`<td data-ivg="${bi}" data-ivv="${dash?'':(v==null?'':v)}"${_edU||_hiU}${_cs} style="${dataSt}${TB}${P}${_sepU}${C}${_hiU?'cursor:zoom-in;':''}"><span style="font-size:11px;opacity:.75;margin-right:4px">${_sp.lab}</span>${_capsula(v)}</td>`;
             return;
           }
           const _lab = (d.tlab && d.tlab[t]) ? `<div style="font-size:11px;line-height:1;opacity:.8;margin-bottom:1px">${esc(d.tlab[t])}</div>` : '';
