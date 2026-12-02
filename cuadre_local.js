@@ -148,8 +148,12 @@ function libroResolverPrenda(texto) {
     } catch (e) {}
     if (aliasK) key = aliasK;
     else {
+      // 2-dic-2026 (Pablo · Blusa Alondra): PRIMERO el nombre EXACTO. Antes ganaba el combo «más largo» que contuviera las
+      // palabras: «BLUSA ALONDRA BLANCO L» caía en BLUSA|BLUSA ALONDRA|BLANCO (un SKU borrado) y el stock quedaba en −36.
+      var hit = '', _base = (_LIBRO_TSTD.indexOf(TMAP_GLOBAL[toks[toks.length - 1]] || toks[toks.length - 1]) >= 0 ? toks.slice(0, -1) : toks).join(' ');
+      for (var e = 0; e < idx.combos.length && !hit; e++) { var ce = idx.combos[e]; if (ce.pT.concat(ce.dT, ce.cT).join(' ') === _base) hit = ce.key; }
+      if (hit) { idx.memo[prdNorm] = hit; var kx = hit.split('|'); return { p: kx[0], d: kx[1], c: kx[2], t: tal }; }
       // 2) Combo cuyo prenda, diseño Y color aparezcan como secuencia de palabras.
-      var hit = '';
       for (var i = 0; i < idx.combos.length; i++) {
         var c = idx.combos[i];
         if (_libroHaySeq_(toks, c.pT) && _libroHaySeq_(toks, c.dT) && _libroHaySeq_(toks, c.cT)) { hit = c.key; break; }
