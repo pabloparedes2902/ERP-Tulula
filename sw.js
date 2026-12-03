@@ -10,7 +10,7 @@
 //
 // Versionado: subí SW_VERSION cuando cambies estrategias para forzar invalidación.
 // ══════════════════════════════════════════════════════════════
-const SW_VERSION = 'tulula-20261202-211920';
+const SW_VERSION = 'tulula-20261203-055228';
 /* ACCESS_2DIC · con Cloudflare Access delante, una respuesta puede ser la pantalla de ingreso (redirigida a otro sitio).
    Esa respuesta NUNCA se guarda como si fuera el ERP; si es una página, se manda al navegador a ingresar. */
 self._propio = _propio;
@@ -221,8 +221,14 @@ async function networkFirst(req, cacheName) {
       const lm = previo && previo.headers && previo.headers.get('last-modified');
       if (et) h = { 'If-None-Match': et }; else if (lm) h = { 'If-Modified-Since': lm };
     }
-    const res = await fetch(req.url, h ? { cache: 'no-store', credentials: 'same-origin', headers: h }
-                                       : { cache: 'no-store', credentials: 'same-origin' });
+    let res;
+    try {
+      res = await fetch(req.url, h ? { cache: 'no-store', credentials: 'same-origin', headers: h }
+                                   : { cache: 'no-store', credentials: 'same-origin' });
+    } catch (eRed) {
+      if (esHtml) { try { return await fetch(req); } catch (_) {} }   // ACCESS_2DIC (ver abajo)
+      throw eRed;
+    }
     if (h && res && res.status === 304 && previo) return previo;
     if (esHtml && res && res.redirected && res.url) return Response.redirect(res.url, 302);   // ACCESS_2DIC · página redirigida (ingreso de Cloudflare, o Cloudflare Pages que quita el «.html»): el navegador sigue la redirección; nunca se entrega una respuesta redirigida a una página
     if (_propio(res)) {
@@ -241,6 +247,9 @@ async function networkFirst(req, cacheName) {
     }
     return res;
   } catch (e) {
+    /* ACCESS_2DIC · si venció el permiso de Cloudflare Access, la red contesta con un salto a otro sitio (la pantalla de ingreso)
+       y el fetch de arriba lo rechaza. Para una página se deja pasar el pedido original del navegador: así sale la pantalla de
+       ingreso en vez de «This site can't be reached». Sin internet, este también falla y se usa la copia guardada. */
     const hit = await cache.match(req);
     return hit || Response.error();
   }
