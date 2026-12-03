@@ -10,7 +10,7 @@
 //
 // Versionado: subí SW_VERSION cuando cambies estrategias para forzar invalidación.
 // ══════════════════════════════════════════════════════════════
-const SW_VERSION = 'tulula-20261202-203124';
+const SW_VERSION = 'tulula-20261202-210526';
 /* ACCESS_2DIC · con Cloudflare Access delante, una respuesta puede ser la pantalla de ingreso (redirigida a otro sitio).
    Esa respuesta NUNCA se guarda como si fuera el ERP; si es una página, se manda al navegador a ingresar. */
 self._propio = _propio;
@@ -94,6 +94,9 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
   let url;
   try { url = new URL(req.url); } catch (_) { return; }
+
+  // 0. ACCESS_2DIC · Cloudflare Access (/cdn-cgi/…) lo maneja el navegador directo: ahí se guarda el permiso de entrada.
+  if (url.pathname.indexOf('/cdn-cgi/') === 0) return;
 
   // 1. Bypass: API Apps Script — nunca cachear, datos en vivo.
   if (NEVER_CACHE_HOSTS.some(h => url.hostname.endsWith(h))) return;
@@ -221,7 +224,7 @@ async function networkFirst(req, cacheName) {
     const res = await fetch(req.url, h ? { cache: 'no-store', credentials: 'same-origin', headers: h }
                                        : { cache: 'no-store', credentials: 'same-origin' });
     if (h && res && res.status === 304 && previo) return previo;
-    if (esHtml && res && res.redirected && res.url && new URL(res.url).origin !== self.location.origin) return Response.redirect(res.url, 302);   // ACCESS_2DIC
+    if (esHtml && res && res.redirected && res.url) return Response.redirect(res.url, 302);   // ACCESS_2DIC · página redirigida (ingreso de Cloudflare, o Cloudflare Pages que quita el «.html»): el navegador sigue la redirección; nunca se entrega una respuesta redirigida a una página
     if (_propio(res)) {
       if (esHtml) {
         const hit = await cache.match(req);
