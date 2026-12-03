@@ -10,7 +10,11 @@
 //
 // Versionado: subí SW_VERSION cuando cambies estrategias para forzar invalidación.
 // ══════════════════════════════════════════════════════════════
-const SW_VERSION = 'tulula-20261202-194723';
+const SW_VERSION = 'tulula-20261202-203124';
+/* ACCESS_2DIC · con Cloudflare Access delante, una respuesta puede ser la pantalla de ingreso (redirigida a otro sitio).
+   Esa respuesta NUNCA se guarda como si fuera el ERP; si es una página, se manda al navegador a ingresar. */
+self._propio = _propio;
+function _propio(res){ try { return !!(res && res.ok && !res.redirected && (!res.url || new URL(res.url).origin === self.location.origin)); } catch (_) { return false; } }
 const CACHE_STATIC  = 'tulula-static-' + SW_VERSION;
 const CACHE_RUNTIME = 'tulula-runtime-' + SW_VERSION;
 // VR_CARGA02_2NOV · interruptor: false = vuelve el network-first de siempre (baja el index.html entero en cada apertura).
@@ -53,7 +57,7 @@ async function precargar(cache) {
   for (const u of html) { try { pag = await caches.match(u); } catch (_) { pag = null; } if (pag) break; }
   if (!pag) { try { pag = await fetch('./index.html', { cache: 'no-store', credentials: 'same-origin' }); } catch (_) { pag = null; } }
   const tareas = [];
-  if (pag && pag.ok) html.forEach(u => tareas.push(cache.put(u, pag.clone())));
+  if (_propio(pag)) html.forEach(u => tareas.push(cache.put(u, pag.clone())));
   PRECACHE_URLS.filter(u => html.indexOf(u) < 0).forEach(u => tareas.push((async () => {
     const vieja = await caches.match(u).catch(() => null);
     if (vieja) return cache.put(u, vieja);
@@ -177,7 +181,7 @@ async function cacheFirst(req, cacheName) {
   if (hit) return hit;
   try {
     const res = await fetch(req);
-    if (res && res.ok) cache.put(req, res.clone());
+    if (_propio(res)) cache.put(req, res.clone());
     return res;
   } catch (e) {
     return hit || Response.error();
@@ -197,6 +201,7 @@ async function cacheFirst(req, cacheName) {
 // persona con el boton Recargar.
 async function networkFirst(req, cacheName) {
   const cache = await caches.open(cacheName);
+  const _propio = (typeof self !== 'undefined' && typeof self._propio === 'function') ? self._propio : (r => !!(r && r.ok && !r.redirected));   // ACCESS_2DIC · también corre suelta en la prueba
   const esHtml = req.mode === 'navigate' || req.destination === 'document';
   try {
     /* 25-set-2026 — sin esto, fetch(req) puede resolverse contra el cache HTTP
@@ -216,7 +221,8 @@ async function networkFirst(req, cacheName) {
     const res = await fetch(req.url, h ? { cache: 'no-store', credentials: 'same-origin', headers: h }
                                        : { cache: 'no-store', credentials: 'same-origin' });
     if (h && res && res.status === 304 && previo) return previo;
-    if (res && res.ok) {
+    if (esHtml && res && res.redirected && res.url && new URL(res.url).origin !== self.location.origin) return Response.redirect(res.url, 302);   // ACCESS_2DIC
+    if (_propio(res)) {
       if (esHtml) {
         const hit = await cache.match(req);
         if (hit) {
@@ -241,7 +247,7 @@ async function staleWhileRevalidate(req, cacheName) {
   const cache = await caches.open(cacheName);
   const hit = await cache.match(req);
   const fetchPromise = fetch(req).then(res => {
-    if (res && res.ok) cache.put(req, res.clone()).catch(()=>{});
+    if (_propio(res)) cache.put(req, res.clone()).catch(()=>{});
     return res;
   }).catch(() => null);
   return hit || (await fetchPromise) || Response.error();
@@ -259,7 +265,7 @@ async function htmlSWRNotify(req, cacheName) {
   // (GitHub Pages manda max-age=600: sin esto, tras publicar, el "fresh" seguía siendo
   // la versión VIEJA por hasta 10 min y el aviso de versión nueva nunca disparaba).
   const fetchAndCompare = fetch(req.url, { cache: 'no-store', credentials: 'same-origin' }).then(async res => {
-    if (!res || !res.ok) return res;
+    if (!_propio(res)) return res;
     if (hit) {
       const oldTag = hit.headers.get('etag') || hit.headers.get('last-modified') || '';
       const newTag = res.headers.get('etag') || res.headers.get('last-modified') || '';
