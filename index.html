@@ -13332,7 +13332,7 @@ function navegarA(pg) {
 // base (public.drive_ing, se actualiza sola al editar el Drive). Lee por public.cuadre_fuente (solo Admin). No escribe nada.
 // La foto de stock talla por talla y la revisión de cambios (pestaña 5) vienen de la última corrida del servidor (cada 2 h).
 // ══════════════════════════════════════════════════════════════════════════
-const CD = { tab: 0, datos: null, cargando: false, timer: null, err: '' };
+const CD = { tab: 10, datos: null, cargando: false, timer: null, err: '' };   // 3-dic (Pablo) · arranca en «Por causa»
 let _cdLocalProm = null;
 function _cdLocalCargar() {
   if (window.cuadreLocalEmparejar) return Promise.resolve(true);
@@ -13812,6 +13812,46 @@ function _cdPagosHtml(){
     + '</tbody></table></div><div class="ui-nota" style="margin-top:6px">Pago por pago, por fecha de pago y monto (se aceptan ±3 días). Revisar el voucher antes de corregir: no es ajustar por ajustar.</div>';
   return h;
 }
+/* 3-dic-2026 (Pablo) · CUADRE POR CAUSA. Las pestañas cuentan líneas (cada talla de cada prenda); un solo lote mal anotado
+   llenaba 6 líneas de confección + 6 de stock. Aquí se agrupa: un lote (diseño + color) o un pedido = UNA causa, con quién
+   tiene razón (lo más probable) y quién lo resuelve. La pestaña 0 no suma: es la consecuencia en stock de las demás. */
+function _cdCausas(D) {
+  const C = {}, add = (k, o) => { const c = C[k] || (C[k] = Object.assign({ lineas: 0, uds: 0 }, o)); c.lineas++; return c; };
+  const sinTalla = p => String(p || '').trim().split(/\s+/).slice(0, -1).join(' ');
+  (D.l4 || []).filter(x => !x.espera).forEach(x => {
+    const m = String(x.que || '').match(/Confección ERP (-?\d+) \/ Drive (-?\d+) · No disponibles ERP (-?\d+) \/ Drive (-?\d+)/); if (!m) return;
+    const [ce, cd, ne, nd] = m.slice(1).map(Number), pr = sinTalla(x.prenda);
+    if (ce !== cd) { const c = add('conf|' + pr, { tipo: 'Confección (lote)', que: pr, net: 0 }); c.uds += Math.abs(ce - cd); c.net += ce - cd; }
+    if (ne !== nd) { const c = add('nd|' + pr, { tipo: 'No disponibles', que: pr, net: 0 }); c.uds += Math.abs(ne - nd); c.net += ne - nd; }
+  });
+  Object.values(C).forEach(c => {
+    if (c.tipo === 'Confección (lote)') { c.razon = c.net > 0 ? 'ERP' : 'Drive (revisar ERP)';
+      c.detalle = c.net > 0 ? 'El ERP ingresó ' + c.net + ' unidades más: falta anotar el lote en el Drive (Conf)' : 'El Drive tiene ' + (-c.net) + ' unidades más: revisar en Producción del ERP si el lote se ingresó completo';
+      c.quien = c.net > 0 ? 'Logística (Drive)' : 'Ana · Producción'; }
+    else { c.razon = c.net > 0 ? 'Revisar ERP' : 'ERP le falta'; c.detalle = c.net > 0 ? 'El ERP tiene ' + c.net + ' no disponibles más: confirmar las fallas registradas' : 'El Drive tiene ' + (-c.net) + ' no disponibles más: registrarlas en Stock › Fallas';
+      c.quien = 'Logística'; }
+  });
+  const porPedido = (L, tipo) => (L || []).filter(x => !x.espera).forEach(x => {
+    const nro = String(x.nro || '').split(/[ ,]/)[0] || ('fila ' + (x.fila || '?'));
+    const c = add(tipo + '|' + nro, { tipo: tipo, nro: nro, que: (x.cli ? x.cli + ' · ' : '') + (x.prenda || ''), detalle: String(x.que || '') });
+    c.uds++;
+    const q = c.detalle;
+    c.razon = /A MEDIAS en el ERP|el ERP no|SIN PRECIO en el ERP/i.test(q) ? 'Drive (corregir ERP)' : /Drive|FALTA REGISTRAR|anota/i.test(q) ? 'ERP' : '¿?';
+    c.quien = /asesora|Cambios del ERP|FALTA REGISTRAR/i.test(q) ? 'Asesora' : 'Logística';
+  });
+  porPedido(D.l1, 'Venta: en el ERP, no en el Drive'); porPedido(D.l2, 'Venta: en el Drive, no en el ERP'); porPedido(D.l3, 'Venta: distinta prenda');
+  (D.l6 || []).forEach(x => { const c = add('l6|' + x.prenda, { tipo: 'Prenda que no se reconoce', que: x.prenda, detalle: x.que || '', razon: '¿?', quien: 'Pablo · Catálogo' }); c.uds += x.n || 1; });
+  return Object.values(C).sort((a, b) => b.uds - a.uds || b.lineas - a.lineas);
+}
+function _cdCausasHtml(D) {
+  const L = _cdCausas(D), lin = L.reduce((a, c) => a + c.lineas, 0);
+  if (!L.length) return '<div style="padding:24px;text-align:center;color:var(--gr);font-weight:600">✅ Ninguna causa por resolver</div>';
+  const ir = nro => nro && /^\d/.test(nro) ? '<a href="#" onclick="event.preventDefault();_abrirPedidoDesdeBusqueda(' + esc(JSON.stringify(nro)) + ')" style="color:var(--ac);font-weight:600">' + esc(nro) + ' ↗</a>' : '';
+  return '<div style="font-size:12px;color:var(--mu);margin-bottom:8px">' + L.length + ' causas explican ' + lin + ' líneas de las pestañas 1 a 6 (la 0 es su consecuencia en el stock). «Tiene razón» es lo más probable según los datos: confirmarlo antes de corregir.</div>'
+    + '<div style="overflow:auto"><table class="tbl" style="width:100%;font-size:12px"><thead><tr>' + ['Tipo', 'Prenda o pedido', 'Qué pasa', 'Uds.', 'Líneas', 'Tiene razón', 'Quién lo resuelve'].map((c, i) => '<th style="text-align:' + (i === 3 || i === 4 ? 'right' : 'left') + ';padding:6px 8px">' + esc(c) + '</th>').join('') + '</tr></thead><tbody>'
+    + L.map(c => '<tr><td style="padding:5px 8px">' + esc(c.tipo) + '</td><td style="padding:5px 8px">' + (c.nro ? ir(c.nro) + ' ' : '') + esc(c.que || '') + '</td><td style="padding:5px 8px">' + esc(c.detalle || '') + '</td><td style="padding:5px 8px;text-align:right">' + c.uds + '</td><td style="padding:5px 8px;text-align:right">' + c.lineas + '</td><td style="padding:5px 8px">' + esc(c.razon || '') + '</td><td style="padding:5px 8px">' + esc(c.quien || '') + '</td></tr>').join('')
+    + '</tbody></table></div>';
+}
 function _cdPintar() {
   const el = document.getElementById('cd-w'); if (!el) return;
   const D = CD.datos;
@@ -13820,11 +13860,12 @@ function _cdPintar() {
   const n6 = L => (L || []).reduce((a, x) => a + (x.n || 1), 0);
   const tabs = D ? [[0, '0 · Stock por talla (control)', (D.l0 || []).length, 0], [1, '1 · En el ERP, no en el Drive', n(D.l1), ne(D.l1)], [2, '2 · En el Drive, no en el ERP', n(D.l2), ne(D.l2)], [3, '3 · En los dos, distinta prenda', D.l3.length, 0], [4, '4 · Confección y no disponibles', n(D.l4), ne(D.l4)], [5, '5 · Cambios ERP vs Drive', n(D.l5), ne(D.l5)], [6, '6 · Prendas que no se reconocen', n6(D.l6), 0]] : [];   // 21-oct (Pablo): todas en 0 (y nada en espera) = 100% cuadrado
   const total = tabs.reduce((a, t) => a + t[2], 0), esp = tabs.reduce((a, t) => a + t[3], 0);
+  if (D) tabs.unshift([10, '★ Por causa', _cdCausas(D).length, 0]);   /* 3-dic (Pablo) · no suma al total: agrupa las mismas líneas */
   if (D) tabs.push([7, '7 · Pagos ERP vs Drive', CD.pagosN == null ? '·' : CD.pagosN, 0]);   /* 26-oct (Pablo) · no suma al total de prendas */
   if (D) tabs.push([8, '8 · Egresos ERP vs Drive', CD.egrN == null ? '·' : CD.egrN, 0]);
   if (D) tabs.push([9, '9 · Tareas del equipo', _cdTareas().filter(t => !t.ok).length, 0]);   /* 30-oct (Pablo) · lo que falta y depende del equipo: se tacha solo al corregirse */   /* 27-oct (Pablo) · fase 5 egresos: no suma al total de prendas */
   const veredicto = !D ? '' : (total + esp === 0 ? '<div style="padding:10px 14px;border-radius:10px;background:#dcfce7;color:#14532d;font-weight:600;margin-bottom:10px">✅ ERP y Drive 100% cuadrados (prendas, tallas, confección, no disponibles y cambios)</div>'
-    : '<div style="padding:10px 14px;border-radius:10px;background:#fef3c7;color:#713f12;font-weight:600;margin-bottom:10px">Para el 100%: ' + total + ' por resolver' + (esp ? ' + ' + esp + ' en espera' : '') + '. Cuando TODAS las pestañas (0 a 6) estén en 0 y no quede nada en espera, el ERP y el Drive están 100% cuadrados.</div>');
+    : '<div style="padding:10px 14px;border-radius:10px;background:#fef3c7;color:#713f12;font-weight:600;margin-bottom:10px">Para el 100%: ' + total + ' por resolver' + (esp ? ' + ' + esp + ' en espera' : '') + ' = ' + _cdCausas(D).length + ' causas (pestaña ★ Por causa). Cuando TODAS las pestañas (0 a 6) estén en 0 y no quede nada en espera, el ERP y el Drive están 100% cuadrados.</div>');
   let h = '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px">'
     + '<button class="btn bp" ' + (CD.cargando ? 'disabled' : '') + ' onclick="_cdActualizar()">' + (CD.cargando ? '⏳ Comparando…' : '🔄 Actualizar') + '</button>'
     + (D ? '<span style="font-size:12px;color:var(--mu)">Actualizado ' + hhmm(D.cuando) + ' · tardó ' + D.seg.toFixed(1) + ' s · se actualiza solo cada 2 min · stock talla por talla de las ' + hhmm(D.fotoCuando) + (D.kardexCorrigio ? ' · ventas del ERP según sus movimientos (' + D.kardexCorrigio + ' tallas corregidas del libro viejo)' : '') + '</span>' : '')
@@ -13834,6 +13875,7 @@ function _cdPintar() {
   h += veredicto;
   h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' + tabs.map(t => '<button class="btn ' + (CD.tab === t[0] ? 'bp' : 'bg') + ' bs" onclick="CD.tab=' + t[0] + ';_cdPintar()">' + esc(t[1]) + ' <b>' + t[2] + '</b>' + (t[3] ? ' <span style="opacity:.7">(+' + t[3] + ' en espera)</span>' : '') + '</button>').join('')
     + '<span style="align-self:center;font-weight:600">TOTAL por resolver: ' + total + (esp ? ' · en espera: ' + esp : '') + '</span></div>';
+  if (CD.tab === 10) { el.innerHTML = h + _cdCausasHtml(D); return; }   /* 3-dic · por causa */
   if (CD.tab === 7) { el.innerHTML = h + _cdPagosHtml(); _cdPagosAsegurar(); return; }   /* 26-oct · pagos */
   if (CD.tab === 8) { el.innerHTML = h + (typeof _egrCruceHtml === 'function' ? _egrCruceHtml() : ''); if (typeof _egrCruceAsegurar === 'function') _egrCruceAsegurar(); return; }   /* 27-oct · egresos */
   if (CD.tab === 9) { el.innerHTML = h + _cdTareasHtml(); return; }   /* 30-oct · tareas del equipo */
