@@ -2051,7 +2051,7 @@ input[type="number"]{-moz-appearance:textfield;appearance:textfield}
     <option value="Courier">Courier</option>
     <option value="FechaPedido">Fecha Pedido</option>
     <option value="_separacion" style="font-weight:600;color:#a78bfa">📦 Separación de prendas</option>
-    <option value="_rotulos_salva" style="font-weight:600;color:#00b4ff">🖨️ Imprimir Rótulos Salva</option>
+    <option value="_rotulos_salva" style="font-weight:600;color:#00b4ff">🏷 Generar rótulos (elige courier)</option>
   </select>
   <div id="bulk-valor-wrap" style="display:flex"></div>
   <button class="btn bp" id="bulk-apply" style="font-size:12px;white-space:nowrap">✓ Aplicar</button>
@@ -3563,7 +3563,7 @@ window.addEventListener('keydown', e => {
    proximo que lo intente no pierda la tarde.
    ══════════════════════════════════════════════════════════════════════════ */
 const MOPT_BASE = {
-  'Courier':             ['INDRIVER','N/A','OLVA','RECOJO','SALVA','SHALOM'],
+  'Courier':             ['FALABELLA','INDRIVER','N/A','OLVA','RECOJO','SALVA','SHALOM'],   // 4-dic (Pablo) · FALABELLA = pedidos del marketplace Saga
   'Estado':              ['ENVIAR','URGENTE','EN CAMINO','ENTREGADO','SEPARAR','DEVOLUCION'],   // 17-nov (Pablo) · URGENTE
   // 16-set-2026 — 'N/A' SALE DE FORMA DE PAGO. Ninguna forma de pago del negocio
   // se llama asi: era una opcion del desplegable que alguien podia elegir, y el
@@ -23910,7 +23910,7 @@ function renderPT(el, rows, total, hayMas) {
     }
     if (campo === '_rotulos_salva') {
       bulkValWrap.innerHTML = '';
-      bulkApplyBtn.textContent = '🖨️ Imprimir Rótulos';
+      bulkApplyBtn.textContent = '🏷 Elegir courier';
       return;
     }
     bulkApplyBtn.textContent = '✓ Aplicar';
@@ -24102,6 +24102,7 @@ function renderPT(el, rows, total, hayMas) {
 
   document.getElementById('bulk-apply').onclick = async () => {
     const campo = bulkCampo.value;
+    if (campo === '_rotulos_salva' && !window._rotSalvaYa) { _rotElegir(); return; }   /* 4-dic · ROTULOS_COURIER_4DIC: primero se elige el courier */
 
     // ── Color prenda masivo ───────────────────────────────────
 
@@ -26864,6 +26865,7 @@ async function _guiaCargar(){
     const r2 = await fetch(SB_URL + '/rest/v1/pedido_clave?select=nro_pedido,clave&creada_at=gte.' + d + '&limit=5000', { headers: { apikey: SB_ANON, Authorization: 'Bearer ' + tk, 'Accept-Profile': 'erp' } });
     if (r2.ok) (await r2.json()).forEach(k => { _claveAuto[String(k.nro_pedido)] = k.clave; });
     try { const e = document.getElementById('ped-toolbar'); if (e && !e.querySelector('.fb-mas')) { const h = _fbMasivoBtn(); if (h) e.insertAdjacentHTML('beforeend', h); } } catch (_) {}   /* 4-dic · el botón masivo aparece apenas llegan las guías */
+    try { if (!window._guiaRepintado && typeof curPg !== 'undefined' && curPg === 'pedidos' && typeof _renderPedsDesde === 'function' && typeof pRaw !== 'undefined') { window._guiaRepintado = true; _renderPedsDesde(pRaw, pEst); } } catch (_) {}   /* 4-dic (Pablo) · la guía Falabella salía «—» si las guías llegaban después de pintar la tabla */
   } catch(_){}
 }
 function _guiaCourierDe(nro){
@@ -39442,12 +39444,13 @@ function _fbPendientes() {
   return L;
 }
 function _fbMasivoBtn() {
-  try { if (!_segPuedeEditar()) return ''; const n = _fbPendientes().length; if (!n) return '';
-    return '<button class="btn bg bs fb-mas" style="font-size:11px" title="Marca «listo para enviar» en Falabella los ' + n + ' pedidos por despachar y baja todas las etiquetas en un solo PDF" onclick="_fbRotulosTodos(this)">⤓ Rótulos Falabella (' + n + ')</button>';
+  try { if (!_segPuedeEditar()) return '';   /* 4-dic · ahora abre «Generar rótulos» con todos los couriers (Falabella incluido) */
+    const n = _fbPendientes().length;
+    return '<button class="btn bg bs fb-mas" style="font-size:11px" title="Rótulos por courier: Salva, Falabella (Saga), Shalom, Olva" onclick="_rotElegir()">🏷 Rótulos' + (n ? ' · Falabella ' + n : '') + '</button>';
   } catch (_) { return ''; }
 }
-async function _fbRotulosTodos(el) {
-  const L = _fbPendientes(); if (!L.length) { toast('No hay pedidos Falabella por despachar', 'ok'); return; }
+async function _fbRotulosTodos(el, lista) {
+  const L = Array.isArray(lista) && lista.length ? lista : _fbPendientes(); if (!L.length) { toast('No hay pedidos Falabella por despachar', 'ok'); return; }
   if (el) { if (el.dataset.v === '1') return; el.dataset.v = '1'; }
   const txt = el ? el.textContent : '', ok = [], mal = [];
   try {
@@ -39469,6 +39472,58 @@ async function _fbRotulosTodos(el) {
     toast(ok.length + ' de ' + L.length + ' rótulos Falabella en un PDF' + (mal.length ? ' · fallaron: ' + mal.join(', ') : ''), mal.length ? 'err' : 'ok');
   } catch (e) { toast('Rótulos Falabella: ' + (e && e.message || e), 'err'); }
   finally { if (el) { el.dataset.v = ''; el.textContent = txt; } }
+}
+/* 4-dic-2026 (Pablo) · ROTULOS_COURIER_4DIC · «🏷 Generar rótulos»: cada courier tiene SU rótulo. Primero eliges el courier
+   (Salva · Olva · Shalom · Falabella · InDriver) y luego marcas solo pedidos de ese courier. Salva = rótulo 9×9 de siempre;
+   Falabella = etiqueta oficial (marca «listo para enviar») en un solo PDF; Shalom y Olva = siguiente paso (registro masivo); InDriver no lleva rótulo. */
+const ROT_COURIERS = [['SALVA', 'Salva', 'listo'], ['FALABELLA', 'Falabella (Saga)', 'listo'], ['SHALOM', 'Shalom', 'pronto'], ['OLVA', 'Olva', 'pronto'], ['INDRIVER', 'InDriver', 'sin']];
+function _rotCourierDe(p) {
+  const n = String(p['NroPedido'] || '').trim(), g = (typeof _guiaPor === 'object' && _guiaPor[n]) || {};
+  if (String(g.courier || '').toUpperCase() === 'FALABELLA' || String(p['Canal'] || '').toUpperCase() === 'MARKETPLACE') return 'FALABELLA';
+  return String(p['Courier'] || '').trim().toUpperCase();
+}
+function _rotCandidatos(cour) {
+  const sel = new Set([...(window._pBulkSelected || new Set())].map(String)), vistos = new Set(), L = [];
+  (Array.isArray(pRaw) ? pRaw : []).forEach(p => {
+    const n = String(p['NroPedido'] || '').trim(); if (!n || vistos.has(n) || _rotCourierDe(p) !== cour) return;
+    const g = (typeof _guiaPor === 'object' && _guiaPor[n]) || {};
+    if (cour === 'FALABELLA' && String(g.codigo || '').toUpperCase() === 'ANULADO') return;
+    if (!sel.has(n) && !FB_POR_DESPACHAR.has(String(p['Estado'] || '').trim().toUpperCase())) return;
+    vistos.add(n); L.push({ n, nom: String(p['Nombres y Apellidos'] || '').trim(), est: String(p['Estado'] || '').trim(), sel: sel.has(n) });
+  });
+  return L.sort((a, b) => (b.sel - a.sel) || (Number(b.n) - Number(a.n)));
+}
+function _rotElegir(cour) {
+  let m = document.getElementById('rot-modal'); if (!m) { m = document.createElement('div'); m.id = 'rot-modal'; document.body.appendChild(m); }
+  const cerrar = '<button class="btn bg bs" onclick="document.getElementById(\'rot-modal\').innerHTML=\'\'">✕</button>';
+  let cuerpo;
+  if (!cour) {
+    cuerpo = '<div style="font-size:13px;margin-bottom:10px">¿De qué courier son los rótulos?</div><div style="display:flex;gap:8px;flex-wrap:wrap">'
+      + ROT_COURIERS.map(c => { const n = _rotCandidatos(c[0]).length; return '<button class="btn ' + (c[2] === 'listo' ? 'bp' : 'bg') + ' bs" onclick="_rotElegir(\'' + c[0] + '\')">' + c[1] + ' (' + n + ')' + (c[2] === 'pronto' ? ' · pronto' : c[2] === 'sin' ? ' · sin rótulo' : '') + '</button>'; }).join('') + '</div>';
+  } else {
+    const c = ROT_COURIERS.find(x => x[0] === cour) || [cour, cour, 'sin'], L = _rotCandidatos(cour);
+    if (c[2] === 'sin') cuerpo = '<div style="font-size:13px">InDriver no lleva rótulo. Quedó en la cola: rótulo para envíos express.</div>';
+    else if (c[2] === 'pronto') cuerpo = '<div style="font-size:13px">El rótulo de ' + c[1] + ' sale de su sistema y el ERP lo traerá con el registro masivo (siguiente paso). ' + L.length + ' pedidos esperan.</div>';
+    else if (!L.length) cuerpo = '<div style="font-size:13px">No hay pedidos ' + c[1] + ' por despachar.</div>';
+    else cuerpo = '<div style="font-size:12px;color:var(--mu);margin-bottom:6px">Solo pedidos ' + c[1] + ' por despachar (los que marcaste vienen marcados).</div>'
+      + '<label style="font-size:12px"><input type="checkbox" checked onchange="document.querySelectorAll(\'.rot-ck\').forEach(x=>x.checked=this.checked)"> Todos</label>'
+      + '<div style="max-height:46vh;overflow:auto;margin:6px 0">' + L.map(r => '<label style="display:flex;gap:8px;padding:4px 0;font-size:13px;border-top:1px solid var(--bd)"><input type="checkbox" class="rot-ck" value="' + esc(r.n) + '" checked> #' + esc(r.n) + ' · ' + esc(r.nom) + ' <span style="color:var(--mu)">' + esc(r.est) + '</span></label>').join('') + '</div>'
+      + '<button class="btn bp bs" onclick="_rotGenerar(\'' + cour + '\',this)">🏷 Generar rótulos ' + c[1] + '</button>';
+  }
+  m.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99995;display:flex;align-items:flex-start;justify-content:center;padding:60px 12px" onclick="if(event.target===this)this.parentNode.innerHTML=\'\'">'
+    + '<div style="background:var(--bg);border:1px solid var(--bd);border-radius:12px;max-width:560px;width:100%;padding:16px">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><b style="font-size:14px">🏷 Generar rótulos' + (cour ? ' · ' + esc((ROT_COURIERS.find(x => x[0] === cour) || [, cour])[1]) : '') + '</b><span>' + (cour ? '<button class="btn bg bs" onclick="_rotElegir()">← Courier</button> ' : '') + cerrar + '</span></div>' + cuerpo + '</div></div>';
+}
+async function _rotGenerar(cour, el) {
+  const L = [...document.querySelectorAll('.rot-ck')].filter(x => x.checked).map(x => x.value);
+  if (!L.length) { toast('Marca al menos un pedido', 'err'); return; }
+  document.getElementById('rot-modal').innerHTML = '';
+  if (cour === 'FALABELLA') return _fbRotulosTodos(null, L);
+  if (cour === 'SALVA') {   /* el rótulo 9×9 de siempre, con solo los pedidos elegidos */
+    window._pBulkSelected = new Set(L); window._rotSalvaYa = true;
+    try { const b = document.getElementById('bulk-campo') || document.querySelector('#bulk-bar select'); if (b) b.value = '_rotulos_salva'; document.getElementById('bulk-apply').click(); }
+    finally { setTimeout(() => { window._rotSalvaYa = false; }, 0); }
+  }
 }
 async function _fbRotulo(nro, el) {   // ROTULO_3DIC (Pablo) · Falabella: marca «listo para enviar» y descarga la etiqueta PDF. La clave de Falabella vive solo en Supabase (falabella-sync)
   if (el && el.dataset.v === '1') return; const txt = el ? el.textContent : ''; if (el) { el.dataset.v = '1'; el.textContent = 'Generando…'; }
