@@ -39246,13 +39246,20 @@ function _agNombresDe(cour){
 function _dirAgRoja(p){
   try { const cour = String(p['Courier'] || '').trim().toUpperCase(); if (cour !== 'SHALOM' && cour !== 'OLVA') return false;
     const d = _shN(p['Direccion']); if (!d) return false;
-    if (!new RegExp('^' + cour).test(d)) return false;   // a domicilio (Olva o Shalom, 26-nov): no aplica
-    const f = Date.parse(p['Fecha Pedido'] || '') || 0; if (!f || f < _DIR_ROJA_DESDE) return false;
+    if (!new RegExp('(^|[^A-Z])(' + cour + '|AGENCIA)([^A-Z]|$)').test(d)) return false;   // a domicilio (Olva o Shalom, 26-nov): no aplica
+    /* AGENCIA_ACTIVOS_4DIC (Pablo): solo se marcan los pedidos por despachar (Enviar/Separar…); los en camino o entregados van en blanco, y los ya confirmados también */
+    if (['ENVIAR', 'SEPARAR', 'URGENTE', 'PENDIENTE', 'RESERVA'].indexOf(String(p['Estado'] || '').trim().toUpperCase()) < 0) return false;
+    if (_agGuard && _agGuard.has(String(p['NroPedido'] || '').trim())) return false;
     const S = _agNombresDe(cour); if (!S) return false;
     if (S.has(d)) return false; for (const n of S) if (d.startsWith(n)) return false;
     const k = _dirAgCalza(cour, p['Direccion']); return k === 1 ? false : (k > 1 ? 'varias' : true);   /* AGENCIA_CALZA_4DIC (Pablo): escrita a mano pero reconocible en la lista → no va en rojo */
   } catch(_) { return false; } }
-const _agHay = {};
+const _agHay = {}; let _agGuard = null;
+async function _agGuardCargar(){   /* AGENCIA_ACTIVOS_4DIC · pedidos con agencia ya elegida/confirmada (erp.pedido_agencia) */
+  try { const tk = await _sbSesionAsegurar(); if (!tk) return;
+    const r = await fetch(SB_URL + '/rest/v1/pedido_agencia?select=nro_pedido&limit=20000', { headers: { apikey: SB_ANON, Authorization: 'Bearer ' + tk, 'Accept-Profile': 'erp' } });
+    if (r.ok) { _agGuard = new Set((await r.json()).map(x => String(x.nro_pedido))); try { if (typeof pRender === 'function') pRender(); } catch (_) {} } } catch (_) {}
+}
 function _dirAgCalza(cour, dir){   /* cuántas agencias de la lista calzan con lo escrito (palabras de 4+ letras, al menos el 60 %) */
   const L = _agPor && _agPor[cour]; if (!L) return 0;
   const H = _agHay[cour] || (_agHay[cour] = L.map(a => _shN([a.nombre, a.zona, a.direccion].join(' '))));
@@ -39260,7 +39267,7 @@ function _dirAgCalza(cour, dir){   /* cuántas agencias de la lista calzan con l
   const t = _shN(dir).replace(/[^A-Z0-9 ]/g, ' ').split(' ').filter(x => x.length >= 4 && !STOP.has(x)); if (!t.length) return 0;
   const need = Math.max(1, Math.ceil(t.length * 0.6)); return H.filter(h => t.filter(x => h.includes(x)).length >= need).length;
 }
-if (location.protocol === 'https:') setTimeout(() => { try { _agNombresDe('SHALOM'); setTimeout(() => _agNombresDe('OLVA'), 3000); } catch(_){} }, 8000);
+if (location.protocol === 'https:') setTimeout(() => { try { _agNombresDe('SHALOM'); setTimeout(() => _agNombresDe('OLVA'), 3000); _agGuardCargar(); } catch(_){} }, 8000);
 /* 25-nov (Pablo) · ROTULOS_25NOV · 📦 Rótulos: subes los rótulos del día (PDF o fotos) de Shalom y Olva; el ERP lee guía, clave y DNI
    (PDF: texto del archivo; foto o PDF escaneado: lector de texto gratis del navegador), busca el pedido por DNI y courier, tú marcas
    cuáles salieron y guarda guía + clave en cada uno (Olva = clave «No aplica»). Nada se guarda sin tu clic. */
