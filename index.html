@@ -446,6 +446,7 @@ html.light .bpu{background:#e7ddf7!important;color:#6d28d9!important}
    pueda ser sticky. El equivalente solido de rgba(255,204,0,.14) sobre #0f0f10
    es #302813; sobre #ffffff (modo claro) es #fef6e0. */
 tr.ped-dup td,tr.ped-dup td.stk-col,tr.ped-dup td.fixc{background:#302813!important}
+.fb-rot{font-size:11px;font-weight:600;color:var(--ac);cursor:pointer;margin-left:6px;white-space:nowrap}.fb-rot:hover{text-decoration:underline}
 tr.ped-anulado td,tr.ped-anulado td.stk-col,tr.ped-anulado td.fixc{background:#501313!important;color:#F09595!important}
 html.light tr.ped-anulado td,html.light tr.ped-anulado td.stk-col,html.light tr.ped-anulado td.fixc{background:#f7d4d4!important;color:#8a1c1c!important}
 tr.ped-dup:hover td,tr.ped-dup:hover td.stk-col,tr.ped-dup:hover td.fixc{background:#433614!important}
@@ -25014,7 +25015,7 @@ function mkTBody(rows) {
         const _nG = String(p['NroPedido']||'').trim(), _g = _guiaPor[_nG] || {}, _cG = String(p['Courier']||'').trim().toUpperCase();
         if (_cG !== 'SHALOM' && _cG !== 'OLVA') { const _fb = String(_g.courier||'').toUpperCase() === 'FALABELLA' && c.k === '_guia' && _g.guia;   // 3-dic (Pablo) · Falabella: la guía es el nº de pedido Falabella (solo lectura, lo pone la sincronización)
           const _fbA = _fb && String(_g.codigo||'').toUpperCase() === 'ANULADO';
-          tds += '<td'+TC+(_fb ? ' title="'+(_fbA ? 'Anulado en Falabella: eliminar el pedido' : 'Pedido Falabella')+'"' : '')+'>'+(_fb ? '<span style="font-size:12px'+(_fbA ? ';font-weight:600;color:var(--rd)' : '')+'">'+(_fbA ? 'ANULADO · ' : '')+'FB '+esc(_g.guia)+'</span>' : '<span style="color:var(--mu)">—</span>')+'</td>'; return; }
+          tds += '<td'+TC+(_fb ? ' title="'+(_fbA ? 'Anulado en Falabella: eliminar el pedido' : 'Pedido Falabella')+'"' : '')+'>'+(_fb ? '<span style="font-size:12px'+(_fbA ? ';font-weight:600;color:var(--rd)' : '')+'">'+(_fbA ? 'ANULADO · ' : '')+'FB '+esc(_g.guia)+'</span>'+(!_fbA && _segPuedeEditar() ? ' <span class="fb-rot" title="Rótulo Falabella: marca «listo para enviar» en Falabella y descarga la etiqueta" onclick="event.stopPropagation();_fbRotulo(\''+esc(_nG)+'\',this)">⤓ Rótulo</span>' : '') : '<span style="color:var(--mu)">—</span>')+'</td>'; return; }
         const _vG = c.k === '_guia' ? _segGuiaTxt(_g, _cG) : (_g.clave_recojo === 'N/A' ? 'No aplica' : (_g.clave_recojo || _claveAuto[_nG] || ''));   // 26-nov · «código» va en la guía; esta es la clave de RECOJO
         if (!_segPuedeEditar()) { tds += '<td'+TC+' title="Solo lectura: la escribe logística">'+(_vG ? '<span style="font-size:12px">'+esc(_vG)+'</span>' : '<span style="color:var(--mu)">—</span>')+'</td>'; return; }   // 26-nov (Pablo, 376) · Ventas solo ve
         tds += '<td'+TC+' style="cursor:text" title="Clic para escribir" onclick="_segCelda(this,\''+(c.k==='_guia'?'guia':'clave')+'\',\''+esc(_nG)+'\',\''+_cG+'\')">'+(_vG ? '<span style="font-size:12px">'+esc(_vG)+'</span>' : '<span style="color:var(--mu);font-size:11px">＋ '+(c.k==='_guia'?'Guía':'Clave')+'</span>')+'</td>';
@@ -39389,6 +39390,19 @@ function _segPuedeEditar(){
   } catch(_) { return false; } }
 const _segGuiaTxt = (g, cour) => !g || !g.guia ? '' : (cour === 'SHALOM' && g.codigo && g.codigo !== 'N/A' ? g.guia + '-' + g.codigo : g.guia);   // Shalom = orden-código
 /* 25-nov · edición en la misma celda de la hoja de Pedidos (Guía / Clave). Enter o salir = guarda; Esc = cancela. */
+async function _fbRotulo(nro, el) {   // ROTULO_3DIC (Pablo) · Falabella: marca «listo para enviar» y descarga la etiqueta PDF. La clave de Falabella vive solo en Supabase (falabella-sync)
+  if (el && el.dataset.v === '1') return; const txt = el ? el.textContent : ''; if (el) { el.dataset.v = '1'; el.textContent = 'Generando…'; }
+  try {
+    const tk = await _sbSesionAsegurar();
+    const r = await (await fetch(SB_URL + '/functions/v1/falabella-sync', { method: 'POST', headers: { apikey: SB_ANON, Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'rotulo', nro: String(nro) }) })).json();
+    if (!r || !r.ok) { toast('Rótulo Falabella ' + nro + ': ' + ((r && r.msg) || 'no respondió'), 'err'); return; }
+    const bin = atob(r.archivo), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u8], { type: r.mime || 'application/pdf' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'Rotulo_Falabella_' + nro + '.pdf'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast(r.marcados ? 'Pedido ' + nro + ': listo para enviar en Falabella · rótulo descargado' : 'Pedido ' + nro + ': rótulo descargado', 'ok');
+  } catch (e) { toast('Rótulo Falabella ' + nro + ': ' + (e && e.message || e), 'err'); }
+  finally { if (el) { el.dataset.v = ''; el.textContent = txt; } }
+}
 function _segCelda(td, campo, nro, cour){
   if (td.querySelector('input')) return;
   if (!_segPuedeEditar()) { toast('La guía y la clave las escribe logística.', 'warn'); return; }
