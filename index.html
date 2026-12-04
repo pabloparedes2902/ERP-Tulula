@@ -39563,6 +39563,26 @@ async function _rotGenerar(cour, el, modo) {
    Columnas tal cual la plantilla; ORIGEN = la agencia desde donde despacha Tulula (Av. Santa Rosa - Sta Anita, ter 495, la de los últimos 50 envíos);
    DESTINO = nombre corto de la agencia (último tramo del nombre en erp.shalom_agencias, igual que la lista de Shalom); paquete S por defecto (88% de los envíos).
    Agencia: primero erp.pedido_agencia (código guardado al crear el pedido); si no hay, se busca en la Dirección «SHALOM AGENCIA …». Máx. 50 por archivo. */
+/* 4-dic-2026 (Pablo) · BULTOS_VOLUMEN_4DIC · cuántas cajas lleva un pedido según el VOLUMEN de sus prendas, no la cantidad:
+   cada prenda suma puntos (top 0,5 · pantalón 1 · blazer 2 — ejemplo de Pablo) y una caja aguanta BULTO_CAJA puntos. Se llenan las cajas
+   empezando por lo más grande (así lo hacen Amazon/Zara: «cartonización»). El tamaño de cada caja sale de sus puntos y nunca baja del mínimo del courier.
+   Tulula cobra UN envío a la clienta aunque salgan 2 cajas. Valores editables aquí; los ajusta Pablo/logística tras la primera semana. */
+const BULTO_PUNTOS = { TOP: 0.5, BLUSA: 0.5, BODY: 0.5, INTERIOR: 0.25, PANTALON: 1, SHORT: 0.5, FALDA: 0.75, VESTIDO: 1, CHALECO: 1, BLAZER: 2, GABARDINA: 2.5, ABRIGO: 2.5, CORREA: 0.25, ARETE: 0.1, COLLAR: 0.1, COLETS: 0.1 };
+const BULTO_CAJA = 3, BULTO_TALLAS = [['Paquete XS', 1], ['Paquete S', 2], ['Paquete M', 3]];
+const BULTO_DIM_CM = { 'Paquete XS': [25, 16, 15, 1], 'Paquete S': [30, 25, 16, 2], 'Paquete M': [35, 27, 19, 3] };   /* medidas oficiales de Olva (largo, ancho, alto cm, kg) */
+const BULTO_DIM_M = { 'Paquete XS': [0.25, 0.16, 0.15, 1], 'Paquete S': [0.3, 0.3, 0.12, 2], 'Paquete M': [0.35, 0.27, 0.19, 3] };   /* Shalom en metros */
+const BULTO_MIN = { OLVA: 'Paquete XS', SHALOM: 'Paquete S', SALVA: 'Paquete M', FALABELLA: 'Paquete M' };
+function _bultosPedido(nro, cour) {
+  const pts = [];
+  (pRaw || []).filter(x => String(x['NroPedido'] || '').trim() === String(nro)).forEach(x => {
+    const w = String(x['Prenda'] || x['Producto'] || '').toUpperCase().replace(/^(YAYITA|CAMBIO|RESERVA|PENDIENTE)\s+/, '').split(/\s+/)[0];
+    const c = Math.max(1, Number(x['Cantidad']) || 1); for (let i = 0; i < c; i++) pts.push(BULTO_PUNTOS[w] != null ? BULTO_PUNTOS[w] : 1);
+  });
+  if (!pts.length) pts.push(1);
+  const cajas = []; pts.sort((a, b) => b - a).forEach(v => { const c = cajas.find(c => c + v <= BULTO_CAJA + 1e-9); if (c != null) cajas[cajas.indexOf(c)] += v; else cajas.push(v); });
+  const iMin = Math.max(0, BULTO_TALLAS.findIndex(t => t[0] === BULTO_MIN[cour]));
+  return cajas.map(v => { const i = Math.max(iMin, BULTO_TALLAS.findIndex(t => v <= t[1] + 1e-9)); return BULTO_TALLAS[i < 0 ? BULTO_TALLAS.length - 1 : i][0]; });
+}
 const SH_ORIGEN = 'AV  SANTA ROSA - STA ANITA', SH_PAQ = ['PAQUETE S', 0.3, 0.3, 0.12, 2], SH_CAB = ['DESTINATARIO (DOC)', 'TELF. DESTINATARIO', 'CONTACTO (DOC)', 'TELF. CONTACTO', 'NRO GRR', 'ORIGEN', 'DESTINO', 'MERCADERIA', 'ALTO', 'ANCHO', 'LARGO', 'PESO', 'CANTIDAD', 'DECLARACION JURADA'];
 /* 4-dic-2026 (Pablo) · SHALOM_ROTULOS_9X9_4DIC · los rótulos de Shalom de los pedidos con guía, en UN solo PDF y cada uno en el sticker de 9×9 cm con los
    mismos márgenes que Salva (0,55 cm arriba/abajo, 0,6 cm a los lados). Los arma la función shalom-rotulos de Supabase con la sesión que deja el puente. */
@@ -39606,7 +39626,9 @@ async function _olExcelMasivo(L) {
         if (dom.size && !dom.has('D|' + fila[1] + '|' + fila[2] + '|' + fila[3])) { faltan.push('#' + n + ' distrito «' + fila[3] + '» no está en la lista de Olva'); return; }
       }
       if (doc.length !== 8 || tel.length !== 9) { faltan.push('#' + n + (doc.length !== 8 ? ' DNI' : '') + (tel.length !== 9 ? ' celular' : '')); return; }
-      filas.push(['DNI', doc, nombres, ape, '', '', tel, ''].concat(fila, [OL_PAQ[0], OL_PAQ[1], OL_PAQ[2], OL_PAQ[3], OL_PAQ[4], 'ROPA Y ACCESORIOS', valor, 'NO', 'NO', '']));
+      const bx = _bultosPedido(n, 'OLVA');   /* BULTOS_VOLUMEN_4DIC: en Olva cada caja es un envío (una fila por caja); el valor se reparte */
+      bx.forEach(tam => { const dm = BULTO_DIM_CM[tam] || [OL_PAQ[1], OL_PAQ[2], OL_PAQ[3], OL_PAQ[4]];
+        filas.push(['DNI', doc, nombres, ape, '', '', tel, ''].concat(fila, [tam, dm[0], dm[1], dm[2], dm[3], 'ROPA Y ACCESORIOS', Math.max(1, Math.round(valor / bx.length)), 'NO', 'NO', ''])); });
     });
     if (!filas.length) { toast('Ningún pedido entró en la plantilla de Olva · ' + faltan.join(', '), 'err'); return; }
     XLSX.utils.sheet_add_aoa(ws, filas, { origin: 'B5' });
@@ -39688,7 +39710,8 @@ async function _shExcelMasivo(L) {
       let dest = pa[n] ? porTer[pa[n]] : '';
       if (!dest) { const d = _shN(p['Dirección'] || p['Direccion'] || ''); const h = nombres.find(x => d.indexOf(x.n) >= 0); if (h) dest = h.c; }
       if (!doc || !tel || !dest) { faltan.push('#' + n + (!doc ? ' sin DNI' : '') + (!tel ? ' sin celular' : '') + (!dest ? ' sin agencia' : '')); return; }
-      filas.push([Number(doc) || doc, Number(tel), '', '', '', SH_ORIGEN, dest, SH_PAQ[0], SH_PAQ[1], SH_PAQ[2], SH_PAQ[3], SH_PAQ[4], 1, '']);
+      const bx = _bultosPedido(n, 'SHALOM'), tam = bx.slice().sort((a, b) => BULTO_TALLAS.findIndex(t => t[0] === b) - BULTO_TALLAS.findIndex(t => t[0] === a))[0], dm = BULTO_DIM_M[tam] || BULTO_DIM_M['Paquete S'];   /* BULTOS_VOLUMEN_4DIC: tamaño de la caja más grande y CANTIDAD = cajas */
+      filas.push([Number(doc) || doc, Number(tel), '', '', '', SH_ORIGEN, dest, tam.toUpperCase(), dm[0], dm[1], dm[2], dm[3], bx.length, '']);
     });
     for (let i = 0, k = 1; i < filas.length; i += 50, k++) {
       const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet([SH_CAB].concat(filas.slice(i, i + 50)));
