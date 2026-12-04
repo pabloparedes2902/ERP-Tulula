@@ -54443,11 +54443,16 @@ startAuth();
   /* EGR_LISTA_2DIC (Pablo) · Egresos = la lista del mes por defecto (sin fila de pestañas); «➕ Registrar» y «💸 Reembolsos» a la derecha
      del buscador; filas como Pedidos; tabla hasta el final de la pantalla; filtros tipo Excel en todas las columnas (ordenar + selección
      múltiple); Categoría y Origen; fechas dd/mm/aaaa; tarjetas con título arriba, % del total y ▲▼ vs el promedio de 12 meses. */
-  const EGR_COLS = [['fecha', 'Fecha'], ['concepto', 'Concepto'], ['cat', 'Categoría'], ['rubro', 'Subcategoría'], ['origen', 'Origen'], ['monto', 'Monto'], ['foto', 'Constancia']];
+  const EGR_COLS = [['mes', 'Mes'], ['fecha', 'Fecha'], ['concepto', 'Concepto'], ['cat', 'Categoría'], ['rubro', 'Subcategoría'], ['origen', 'Origen'], ['monto', 'Monto'], ['foto', 'Constancia']];
   const EGR_KPI_GRP = [['Producción', 'produccion'], ['Logística', 'logistica'], ['Ventas', 'ventas'], ['Marketing', 'marketing'], ['Administración', 'administracion'], ['Socios', 'socios'], ['Impuestos', 'impuestos']];
   function _egrFec(f){ const s = String(f || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : s; }
   window._egrFec = _egrFec;
+  /* EGR_3DIC (Pablo) · columna Mes con filtro; pendiente (amarillo) = fijo proyectado sin validar del mes en curso o futuro; lo demás está cerrado (verde) */
+  const EGR_MESES = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Set','Oct','Nov','Dic'];
+  function _egrMesTxt(ym){ const m = String(ym || '').match(/^(\d{4})-(\d{2})/); return m ? EGR_MESES[+m[2] - 1] + ' ' + m[1] : ''; }
+  function _egrPend(x){ return (x.fuente === 'drive_confi' || x.fuente === 'erp_fijo') && !x.validado_at && String(x.fecha || '').slice(0, 7) >= _egrMesActual(); }
   function _egrValOrd(x, k){
+    if (k === 'mes') return String(x.fecha || '').slice(0, 7);
     if (k === 'monto') return Number(x.monto) || 0;
     if (k === 'cat') return _egrCatDe(x); if (k === 'rubro') return _egrRubTxt(x);
     if (k === 'foto') return x.foto_path ? 1 : 0;
@@ -54455,6 +54460,7 @@ startAuth();
     return String(x[k] == null ? '' : x[k]).toLowerCase();
   }
   function _egrValTxt(x, k){   /* lo que se ve en la celda: es lo que se elige en el filtro */
+    if (k === 'mes') return _egrMesTxt(x.fecha);
     if (k === 'fecha') return _egrFec(x.fecha);
     if (k === 'cat') return _egrCatDe(x); if (k === 'rubro') return _egrRubTxt(x);
     if (k === 'monto') return _egrSoles(x.monto);
@@ -54463,18 +54469,18 @@ startAuth();
   }
   async function _egrLista(){
     const c = document.getElementById('egr-cuerpo');
-    const [y, m] = EGR.mes.split('-').map(Number);
-    const desde = EGR.mes + '-01', hasta = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    const desde = '2022-01-01', hasta = (Number(_egrMesActual().slice(0, 4)) + 1) + '-12-31', LLAVE = 'todo';   /* EGR_3DIC · todo el historial (Drive + ERP); el mes es un filtro */
     const memo = (EGR.memo = EGR.memo || {});
     if (!EGR.ord) EGR.ord = { k: 'fecha', d: -1 };
     if (!EGR.fil) EGR.fil = {};
-    let copia = memo[EGR.mes]; if (!copia) { try { copia = JSON.parse(localStorage.getItem('egr_lst_' + EGR.mes) || 'null'); } catch (_) {} }
+    if (EGR.fil.mes === undefined) EGR.fil.mes = [_egrMesTxt(EGR.mes)];
+    let copia = memo[LLAVE]; if (!copia) { try { copia = JSON.parse(localStorage.getItem('egr_lst_todo') || 'null'); } catch (_) {} }
     if (copia && copia.f) { EGR.filas = copia.f; _egrListaPintar(c); }   /* al instante con la última copia; la base la refresca por detrás */
     if (!EGR.kpiD && !EGR._kpiP) EGR._kpiP = _egrRpc('kpi_mensual', {}).then(d => { EGR.kpiD = d; if (EGR.tab === 'lista') _egrKpisPintar(); }).catch(() => {}).finally(() => { EGR._kpiP = null; });
     let filas;
     try { const x = await _egrRpc('egresos_listar', { p_desde: desde, p_hasta: hasta }); filas = Array.isArray(x) ? x : []; }
     catch (e) { if (!copia) c.innerHTML = '<div class="egr-err">' + _egrEsc(e.message) + '</div>'; return; }
-    memo[EGR.mes] = { f: filas, ts: Date.now() }; try { localStorage.setItem('egr_lst_' + EGR.mes, JSON.stringify({ f: filas })); } catch (_) {}
+    memo[LLAVE] = { f: filas, ts: Date.now() }; try { localStorage.setItem('egr_lst_todo', JSON.stringify({ f: filas })); } catch (_) {}
     if (EGR.tab !== 'lista' || document.getElementById('egr-cuerpo') !== c) return;
     EGR.filas = filas;
     if (c.querySelector && c.querySelector('#egr-tabla')) { _egrKpisPintar(); _egrPintarFilas(); } else _egrListaPintar(c);
@@ -54482,12 +54488,12 @@ startAuth();
   function _egrListaPintar(c){
     const edita = _egrPuedoEditar(), admin = _egrSoyAdmin();
     c.innerHTML =
-      '<div class="egl-barra"><input type="month" value="' + EGR.mes + '" onchange="_egrMes(this.value)">' +
+      '<div class="egl-fijo"><div class="egl-barra"><input type="month" value="' + EGR.mes + '" onchange="_egrMes(this.value)">' +
       '<input id="egr-buscar" placeholder="Buscar concepto, categoría, subcategoría, origen..." oninput="_egrPintarFilas()" value="' + _egrEsc(EGR.q || '') + '">' +
       (edita ? '<button class="btn bp" onclick="_egrIr(\'nuevo\')">➕ Registrar</button>' : '') +
       (admin ? '<button class="btn" onclick="_egrIr(\'reemb\')">💸 Reembolsos</button>' : '') +
       (edita ? '<button class="btn" title="Mandar capturas desde el celular (iPhone y Android)" onclick="_egrCelular()">📱 Celular</button>' : '') + '</div>' +
-      '<div class="egl-kpis" id="egr-kpis"></div>' +
+      '<div class="egl-kpis" id="egr-kpis"></div></div>' +
       '<div class="egr-lw" id="egr-lw"><table class="egr-t egr-lt" id="egr-tabla"><thead><tr>' +
       EGR_COLS.map(([k, t]) => '<th data-k="' + k + '" onclick="_egrFiltroMenu(\'' + k + '\', this)" title="Ordenar o filtrar">' + t + '<span class="egr-flecha"></span></th>').join('') +
       '<th></th></tr></thead><tbody id="egr-tbody"></tbody></table></div>';
@@ -54536,7 +54542,7 @@ startAuth();
     document.head.appendChild(st); } catch (_) {}
   function _egrKpisPintar(){
     const z = document.getElementById('egr-kpis'); if (!z) return;
-    const filas = EGR.filas || [], total = filas.reduce((s, x) => s + Number(x.monto || 0), 0);
+    const FM = (EGR.fil || {}).mes, filas = (EGR.filas || []).filter(x => !FM || FM.indexOf(_egrMesTxt(x.fecha)) >= 0), total = filas.reduce((s, x) => s + Number(x.monto || 0), 0);
     const porCat = {}; filas.forEach(x => { const k = _egrCatDe(x); porCat[k] = (porCat[k] || 0) + Number(x.monto || 0); });
     /* promedio de los 12 meses cerrados anteriores al mes elegido (public.kpi_mensual, la misma fuente de la Matriz) */
     const M = ((EGR.kpiD && EGR.kpiD.meses) || []).filter(x => x.mes < EGR.mes && (+x.egr || 0) > 0).sort((a, b) => a.mes < b.mes ? -1 : 1).slice(-12);
@@ -54555,7 +54561,8 @@ startAuth();
     const F = EGR.fil || {}, o = EGR.ord || { k: 'fecha', d: -1 };
     return (EGR.filas || []).filter(x => (!q || (x.concepto + ' ' + x.categoria + ' ' + _egrCatDe(x) + ' ' + _egrRubTxt(x) + ' ' + (x.origen || '')).toLowerCase().indexOf(q) >= 0)
       && Object.keys(F).every(k => !F[k] || F[k].indexOf(_egrValTxt(x, k)) >= 0))
-      .sort((a, b) => { const va = _egrValOrd(a, o.k), vb = _egrValOrd(b, o.k); return (va < vb ? -1 : va > vb ? 1 : (Number(b.id) - Number(a.id))) * o.d; });
+      .sort((a, b) => { if ((o.k === 'fecha' || o.k === 'mes') && _egrPend(a) !== _egrPend(b)) return _egrPend(a) ? 1 : -1;   /* EGR_3DIC · cada egreso adicional va arriba */
+        const va = _egrValOrd(a, o.k), vb = _egrValOrd(b, o.k); return (va < vb ? -1 : va > vb ? 1 : (Number(b.id) - Number(a.id))) * o.d; });
   }
   function _egrPintarFilas(){
     const tb = document.getElementById('egr-tbody'); if (!tb) return;
@@ -54570,7 +54577,8 @@ startAuth();
       /* 2-dic (Pablo) · se ve de un vistazo si tiene constancia: «Sí 📎» (clic = verla) o «No» (⬆️ = subirla) */
       const consta = x.foto_path ? '<button class="egr-ico" style="color:var(--gn);font-weight:600" title="Ver la constancia" onclick="_egrVerFoto(\'' + _egrEsc(x.foto_path) + '\')">Sí 📎</button>'
         : '<span style="color:var(--mu)">No</span>' + (edita || x.fuente === 'erp' ? '<label class="egr-ico" title="Subir la constancia de pago">⬆️<input type="file" accept="image/*,application/pdf" style="display:none" onchange="_egrConstancia(' + Number(x.id) + ', this)"></label>' : '');
-      return '<tr>' +
+      return '<tr class="' + (_egrPend(x) ? 'egl-pend' : 'egl-ok') + '">' +
+        '<td>' + _egrMesTxt(x.fecha) + '</td>' +
         '<td>' + _egrFec(x.fecha) + '</td>' +
         '<td class="egr-con" style="text-align:left" title="' + _egrEsc(x.concepto) + '">' + _egrEsc(x.concepto) + chips + '</td>' +
         '<td>' + _egrEsc(_egrCatDe(x)) + '</td><td>' + _egrEsc(_egrRubTxt(x)) + '</td>' +
@@ -54581,7 +54589,7 @@ startAuth();
         (edita && (x.fuente === 'drive_confi' || x.fuente === 'erp_fijo') ? '<button class="egr-ico" title="' + (x.validado_at ? 'Quitar la validación' : 'Validar: ya se pagó') + '" onclick="_egrValidarFijo(' + Number(x.id) + ')">' + (x.validado_at ? '↩️' : '✅') + '</button>' : '') +
         (edita ? '<button class="egr-ico" title="Editar" onclick="_egrEditar(' + Number(x.id) + ')">✏️</button>' : '') +
         (admin ? '<button class="egr-ico" title="Borrar" onclick="_egrBorrar(' + Number(x.id) + ')">🗑</button>' : '') + '</td></tr>';
-    }).join('') || '<tr><td colspan="8" style="color:var(--mu)">Sin egresos con estos filtros</td></tr>';
+    }).join('') || '<tr><td colspan="9" style="color:var(--mu)">Sin egresos con estos filtros</td></tr>';
   }
   window._egrPintarFilas = _egrPintarFilas;
   window._egrFiltrar = _egrPintarFilas;
@@ -54649,11 +54657,16 @@ startAuth();
       '#egl-fm #egl-fq{width:100%;margin:6px 0;padding:5px 8px;background:var(--bg3);border:1px solid var(--bd);border-radius:6px;color:var(--tx)}#egl-fm .egl-fl{max-height:220px;overflow:auto}#egl-fm .egl-fi{display:flex;gap:6px;align-items:center;padding:2px 4px;cursor:pointer;white-space:nowrap}' +
       '#egr-w table.egr-lt{width:100%}#egr-w table.egr-lt th,#egr-w table.egr-lt td{text-align:center!important;vertical-align:middle;white-space:nowrap}' +
       '#egr-w table.egr-lt thead th{position:sticky;top:0;z-index:2;background:var(--bg2);cursor:pointer;user-select:none}' +
+      '#egr-w table.egr-lt td.egr-con{text-align:left!important}#egr-w .egl-fijo{position:sticky;top:0;z-index:6;background:var(--bg);padding-top:2px}' +
+      '#egr-w table.egr-lt tr.egl-ok td{background:rgba(52,199,89,.10)}#egr-w table.egr-lt tr.egl-pend td{background:rgba(255,204,0,.13)}' +
+      'html.light #egr-w table.egr-lt tr.egl-ok td{background:#e8f7ec}html.light #egr-w table.egr-lt tr.egl-pend td{background:#fff6d1}' +
+      '#fj-t th,#fj-t td{text-align:center!important}#fj-t th:first-child,#fj-t td:first-child{text-align:left!important}#fj-t input:not(.fj-c):not([type=checkbox]){text-align:center!important}#fj-t select{text-align:center;text-align-last:center}' +
       '#egr-w table.egr-lt td.egr-con{max-width:340px;overflow:hidden;text-overflow:ellipsis}#egr-w table.egr-lt .egr-chip{margin-left:6px}' +
       '#egr-w .egr-ico{background:transparent!important;border:none!important;box-shadow:none!important;padding:2px 5px;cursor:pointer;font-size:15px;color:inherit;display:inline-block}' +
       '#egr-w .egr-ico:hover{opacity:.7}';
     document.head.appendChild(st); } catch (_) {} })();
-  window._egrMes = function(v){ if (v) { EGR.mes = v; _egrPintar(); } };
+  window._egrMes = function(v){ if (!v) return; EGR.mes = v; EGR.fil = EGR.fil || {}; EGR.fil.mes = [_egrMesTxt(v)];
+    if (document.getElementById('egr-tabla') && (EGR.filas || []).length) { _egrKpisPintar(); _egrPintarFilas(); } else _egrPintar(); };
   window._egrEditar = function(id){ EGR.editando = EGR.filas.find(x => Number(x.id) === id) || null; EGR.tab = 'nuevo'; _egrPintar(); };
   window._egrBorrar = async function(id){
     const x = EGR.filas.find(f => Number(f.id) === id); if (!x) return;
@@ -54670,13 +54683,21 @@ startAuth();
     try { const x = await _egrRpc('egresos_reembolsos', {}); rs = Array.isArray(x) ? x : []; }
     catch (e) { c.innerHTML = '<div class="egr-err">' + _egrEsc(e.message) + '</div>'; return; }
     if (!rs.length) { c.innerHTML = '<div class="card">No hay nada pendiente de reembolsar a Ana ni a Pablo.</div>'; return; }
-    const tot = p => rs.filter(r => r.persona === p).reduce((s, r) => s + Number(r.monto || 0), 0);
-    c.innerHTML = '<div class="egr-kpis"><div class="egr-kpi"><b>' + _egrSoles(tot('ANA')) + '</b><span>Se le debe a Ana</span></div><div class="egr-kpi"><b>' + _egrSoles(tot('PABLO')) + '</b><span>Se le debe a Pablo</span></div></div>' +
-      '<div class="tw"><table class="egr-t"><thead><tr><th>Persona</th><th>Mes</th><th class="n">Egresos</th><th class="n">Monto</th><th></th></tr></thead><tbody>' +
-      rs.map(r => '<tr><td>' + (r.persona === 'ANA' ? 'Ana' : 'Pablo') + '</td><td>' + _egrEsc(r.mes) + '</td><td class="n">' + Number(r.egresos) + '</td><td class="n">' + _egrSoles(r.monto) + '</td>' +
+    /* EGR_3DIC (Pablo) · Reembolsos: filtro por mes y encabezado fijo */
+    EGR.reembRs = rs;
+    const meses = [...new Set(rs.map(r => String(r.mes || '')))].sort().reverse();
+    if (EGR.reembMes && meses.indexOf(EGR.reembMes) < 0) EGR.reembMes = '';
+    const vis = rs.filter(r => !EGR.reembMes || String(r.mes) === EGR.reembMes);
+    const tot = p => vis.filter(r => r.persona === p).reduce((s, r) => s + Number(r.monto || 0), 0);
+    c.innerHTML = '<div class="egl-fijo"><div class="egl-barra"><select onchange="EGR.reembMes=this.value;_egrReembolsosVolver()"><option value="">Todos los meses</option>' +
+        meses.map(m => '<option value="' + _egrEsc(m) + '"' + (m === EGR.reembMes ? ' selected' : '') + '>' + _egrEsc(_egrMesTxt(m) || m) + '</option>').join('') + '</select></div>' +
+      '<div class="egr-kpis"><div class="egr-kpi"><b>' + _egrSoles(tot('ANA')) + '</b><span>Se le debe a Ana</span></div><div class="egr-kpi"><b>' + _egrSoles(tot('PABLO')) + '</b><span>Se le debe a Pablo</span></div></div></div>' +
+      '<div class="egr-lw" style="max-height:calc(100vh - 260px)"><table class="egr-t egr-lt"><thead><tr><th>Persona</th><th>Mes</th><th class="n">Egresos</th><th class="n">Monto</th><th></th></tr></thead><tbody>' +
+      vis.map(r => '<tr><td>' + (r.persona === 'ANA' ? 'Ana' : 'Pablo') + '</td><td>' + _egrEsc(r.mes) + '</td><td class="n">' + Number(r.egresos) + '</td><td class="n">' + _egrSoles(r.monto) + '</td>' +
         '<td><button class="btn bs bp" onclick="_egrReembolsado(\'' + _egrEsc(r.persona) + '\',\'' + _egrEsc(r.mes) + '\',' + Number(r.monto) + ')">Marcar reembolsado</button></td></tr>').join('') +
-      '</tbody></table></div><div style="font-size:11px;color:var(--mu);margin-top:8px">Se reembolsa en el cierre, los primeros dias del mes siguiente. Lo migrado del Drive ya fue reembolsado.</div>';
+      '</tbody></table></div><div style="font-size:12px;color:var(--mu);margin-top:8px">Se reembolsa en el cierre, los primeros días del mes siguiente. Lo migrado del Drive ya fue reembolsado.</div>';
   }
+  window._egrReembolsosVolver = function(){ _egrReembolsos(); };
   window._egrReembolsado = async function(persona, mes, monto){
     const ok = await npConfirm('¿Ya se le devolvieron ' + _egrSoles(monto) + ' a ' + (persona === 'ANA' ? 'Ana' : 'Pablo') + ' por ' + mes + '?');
     if (!ok) return;
