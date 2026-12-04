@@ -39489,7 +39489,7 @@ function _rotCandidatos(cour) {
     const g = (typeof _guiaPor === 'object' && _guiaPor[n]) || {};
     if (cour === 'FALABELLA' && String(g.codigo || '').toUpperCase() === 'ANULADO') return;
     if (!sel.has(n) && !FB_POR_DESPACHAR.has(String(p['Estado'] || '').trim().toUpperCase())) return;
-    vistos.add(n); L.push({ n, nom: String(p['Nombres y Apellidos'] || '').trim(), est: String(p['Estado'] || '').trim(), sel: sel.has(n) });
+    vistos.add(n); L.push({ n, nom: String(p['Nombres y Apellidos'] || '').trim(), est: String(p['Estado'] || '').trim(), sel: sel.has(n), guia: String(g.guia || '').trim() });
   });
   return L.sort((a, b) => (b.sel - a.sel) || (Number(b.n) - Number(a.n)));
 }
@@ -39508,19 +39508,20 @@ function _rotElegir(cour) {
     else cuerpo = '<div style="font-size:12px;color:var(--mu);margin-bottom:6px">Solo pedidos ' + c[1] + ' por despachar (los que marcaste vienen marcados).</div>'
       + '<label style="font-size:12px"><input type="checkbox" checked onchange="document.querySelectorAll(\'.rot-ck\').forEach(x=>x.checked=this.checked)"> Todos</label>'
       + '<div style="max-height:46vh;overflow:auto;margin:6px 0">' + L.map(r => '<label style="display:flex;gap:8px;padding:4px 0;font-size:13px;border-top:1px solid var(--bd)"><input type="checkbox" class="rot-ck" value="' + esc(r.n) + '" checked> #' + esc(r.n) + ' · ' + esc(r.nom) + ' <span style="color:var(--mu)">' + esc(r.est) + '</span></label>').join('') + '</div>'
-      + '<button class="btn bp bs" onclick="_rotGenerar(\'' + cour + '\',this)">' + (cour === 'SHALOM' ? '📄 Excel para «Registro masivo» de Shalom' : '🏷 Generar rótulos ' + c[1]) + '</button>'
-      + (cour === 'SHALOM' ? '<div style="font-size:12px;color:var(--mu);margin-top:6px">Súbelo en Shalom Pro › Registro masivo (máx. 50 por archivo). Las guías vuelven solas al ERP; luego los rótulos salen de aquí.</div>' : '');
+      + (cour === 'SHALOM' ? '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn bp bs" onclick="_rotGenerar(\'SHALOM\',this,\'pdf\')">🏷 Rótulos 9×9 (' + L.filter(r => r.guia).length + ' con guía)</button><button class="btn bg bs" onclick="_rotGenerar(\'SHALOM\',this)">📄 Excel «Registro masivo» (' + L.filter(r => !r.guia).length + ' sin guía)</button></div>'
+          + '<div style="font-size:12px;color:var(--mu);margin-top:6px">Sin guía → Excel para Shalom Pro › Registro masivo (máx. 50). Las guías vuelven solas; después, los rótulos salen aquí en el sticker de 9×9.</div>'
+        : '<button class="btn bp bs" onclick="_rotGenerar(\'' + cour + '\',this)">🏷 Generar rótulos ' + c[1] + '</button>');
   }
   m.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99995;display:flex;align-items:flex-start;justify-content:center;padding:60px 12px" onclick="if(event.target===this)this.parentNode.innerHTML=\'\'">'
     + '<div style="background:var(--bg);border:1px solid var(--bd);border-radius:12px;max-width:560px;width:100%;padding:16px">'
     + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><b style="font-size:14px">🏷 Generar rótulos' + (cour ? ' · ' + esc((ROT_COURIERS.find(x => x[0] === cour) || [, cour])[1]) : '') + '</b><span>' + (cour ? '<button class="btn bg bs" onclick="_rotElegir()">← Courier</button> ' : '') + cerrar + '</span></div>' + cuerpo + '</div></div>';
 }
-async function _rotGenerar(cour, el) {
+async function _rotGenerar(cour, el, modo) {
   const L = [...document.querySelectorAll('.rot-ck')].filter(x => x.checked).map(x => x.value);
   if (!L.length) { toast('Marca al menos un pedido', 'err'); return; }
   document.getElementById('rot-modal').innerHTML = '';
   if (cour === 'FALABELLA') return _fbRotulosTodos(null, L);
-  if (cour === 'SHALOM') return _shExcelMasivo(L);
+  if (cour === 'SHALOM') return modo === 'pdf' ? _shRotulosPdf(L) : _shExcelMasivo(L.filter(n => !String(((typeof _guiaPor === 'object' && _guiaPor[n]) || {}).guia || '').trim()));
   if (cour === 'SALVA') {   /* el rótulo 9×9 de siempre, con solo los pedidos elegidos */
     window._pBulkSelected = new Set(L); window._rotSalvaYa = true;
     try { const b = document.getElementById('bulk-campo') || document.querySelector('#bulk-bar select'); if (b) b.value = '_rotulos_salva'; document.getElementById('bulk-apply').click(); }
@@ -39532,6 +39533,23 @@ async function _rotGenerar(cour, el) {
    DESTINO = nombre corto de la agencia (último tramo del nombre en erp.shalom_agencias, igual que la lista de Shalom); paquete S por defecto (88% de los envíos).
    Agencia: primero erp.pedido_agencia (código guardado al crear el pedido); si no hay, se busca en la Dirección «SHALOM AGENCIA …». Máx. 50 por archivo. */
 const SH_ORIGEN = 'AV  SANTA ROSA - STA ANITA', SH_PAQ = ['PAQUETE S', 0.3, 0.3, 0.12, 2], SH_CAB = ['DESTINATARIO (DOC)', 'TELF. DESTINATARIO', 'CONTACTO (DOC)', 'TELF. CONTACTO', 'NRO GRR', 'ORIGEN', 'DESTINO', 'MERCADERIA', 'ALTO', 'ANCHO', 'LARGO', 'PESO', 'CANTIDAD', 'DECLARACION JURADA'];
+/* 4-dic-2026 (Pablo) · SHALOM_ROTULOS_9X9_4DIC · los rótulos de Shalom de los pedidos con guía, en UN solo PDF y cada uno en el sticker de 9×9 cm con los
+   mismos márgenes que Salva (0,55 cm arriba/abajo, 0,6 cm a los lados). Los arma la función shalom-rotulos de Supabase con la sesión que deja el puente. */
+async function _shRotulosPdf(L) {
+  const G = {}; L.forEach(n => { const g = String(((typeof _guiaPor === 'object' && _guiaPor[n]) || {}).guia || '').trim(); if (g) G[g] = n; });
+  const guias = Object.keys(G), sin = L.filter(n => !Object.values(G).includes(n));
+  if (!guias.length) { toast('Ninguno de los marcados tiene guía de Shalom todavía: primero el Excel de registro masivo', 'err'); return; }
+  toast('Armando ' + guias.length + ' rótulos de Shalom…', 'ok');
+  try {
+    const tk = await _sbSesionAsegurar();
+    const r = await fetch(SB_URL + '/functions/v1/shalom-rotulos', { method: 'POST', headers: { apikey: SB_ANON, Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ guias }) });
+    if (!r.ok) { let m = r.status === 404 ? 'falta instalar la función shalom-rotulos en Supabase' : ''; try { m = (await r.json()).error || m; } catch (_) {} toast('Rótulos Shalom: ' + (m || r.status), 'err'); return; }
+    const falt = String(r.headers.get('X-Faltan') || '').split(',').filter(Boolean).map(g => '#' + G[g]);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'Rotulos_Shalom_' + new Date().toISOString().slice(0, 10) + '.pdf'; document.body.appendChild(a); a.click(); a.remove();
+    const no = falt.concat(sin.map(n => '#' + n + ' sin guía'));
+    toast((guias.length - falt.length) + ' rótulos Shalom en 9×9' + (no.length ? ' · no salieron: ' + no.join(', ') : ''), no.length ? 'warn' : 'ok');
+  } catch (e) { toast('Rótulos Shalom: ' + (e && e.message || e), 'err'); }
+}
 async function _shExcelMasivo(L) {
   try {
     const ag = await _shAgCargar('SHALOM'), corto = a => String(a.nombre || '').split('/').pop().trim(), porTer = {};
