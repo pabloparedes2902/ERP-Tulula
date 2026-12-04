@@ -54385,7 +54385,7 @@ startAuth();
     const admin = _egrSoyAdmin();
     let t;
     if (EGR.modo === 'caja') t = [['caja', '🪙 Caja chica']];
-    else if (EGR.modo === 'cuadre') { t = _egrNiv('cuadre') >= 1 ? [['proy', '📈 Proyección'], ['cuadre', '⚖️ Cuadre'], ['bonos', '🎯 Bonos socios']] : []; if (t.length && admin) { t.unshift(['kpi', '📊 KPI']); t.push(['fijos', '📌 Fijos']); } }   /* FIJOS_30NOV · plantilla de gastos fijos (solo Ana y Pablo) */   /* 28-oct (Pablo) · KPI mensual de la Matriz (solo Ana y Pablo) */
+    else if (EGR.modo === 'cuadre') { t = _egrNiv('cuadre') >= 1 ? [['proy', '📈 Proyección'], ['cuadre', '⚖️ Cuadre'], ['bonos', '🎯 Bonos socios']] : []; if (t.length && admin) { t.unshift(['kpi', '📊 KPI']); t.push(['fijos', '📌 Fijos']); } if (t.length && admin) t.push(['ia', '🤖 IA y automatización']); }   /* IA_PANTALLA_4DIC (Pablo) */   /* FIJOS_30NOV · plantilla de gastos fijos (solo Ana y Pablo) */   /* 28-oct (Pablo) · KPI mensual de la Matriz (solo Ana y Pablo) */
     else {
       /* EGR_LISTA_2DIC (Pablo) · sin fila de pestañas: la lista del mes sale por defecto; Registrar y Reembolsos van junto al buscador */
       if (!EGR.tab || ['lista', 'nuevo', 'reemb'].indexOf(EGR.tab) < 0 || (EGR.tab === 'nuevo' && !_egrPuedoEditar()) || (EGR.tab === 'reemb' && !admin)) EGR.tab = 'lista';
@@ -54423,6 +54423,7 @@ startAuth();
     else if (EGR.tab === 'sinacceso') document.getElementById('egr-cuerpo').innerHTML = '<div class="card">No tienes permiso para Resultados. Pídelo a Pablo (Configuración › Usuarios).</div>';
     else if (EGR.tab === 'bonos') _egrBonos();
     else if (EGR.tab === 'fijos') _egrFijos();
+    else if (EGR.tab === 'ia') _egrIa();
   }
 
   // ── Registrar / editar · 27-oct-2026 (Pablo) FASE 5: rápido desde el celular, en menos de 30 s ──
@@ -55659,6 +55660,45 @@ startAuth();
     try { const r = await _egrRpc('egreso_fijo_guardar', { p: p }); tr.setAttribute('data-id', r.id); toast('Fijo guardado', 'ok'); }
     catch (e) { toast(e.message, 'err'); }
   };
+  /* IA_PANTALLA_4DIC (Pablo) · Cuadre › 🤖 IA y automatización: en un solo lugar cuánto se gasta en IA y automatización, en qué
+     herramienta, para qué se usa y cómo va contra la meta. Este mes y su proyección = public.ia_herramientas_mes() (mismas reglas que GastosIA.gs);
+     la historia de 12 meses sale de erp.egresos filtrada en la base por esas mismas palabras (pocas filas). Solo Ana y Pablo. */
+  const IA_REGLAS = [['Claude', /claude|claufe|anthropic/i, 'Bot Tula de WhatsApp, lectura de constancias y desarrollo del ERP'], ['Grok', /grok/i, ''], ['ChatGPT', /chat ?gpt|openai/i, ''],
+    ['Seevio IA', /seevio/i, ''], ['ElevenLabs', /eleven/i, 'Voces con IA'], ['FASHN.ai', /fashn/i, 'Fotos de prendas con IA'], ['Canva', /canva/i, 'Diseños y anuncios'], ['CapCut', /capcut/i, 'Edición de videos'],
+    ['Otra IA', /midjourney|heygen|runway|kling|higgsfield|freepik|gemini/i, ''], ['Railway (n8n)', /railway|n8n/i, 'Flujos automáticos (Marketing, embudo)'],
+    ['Supabase (base del ERP)', /supabase/i, 'Base de datos del ERP'], ['WhatsApp API', /whatsapp/i, 'Mensajes de WhatsApp del bot'], ['Klaviyo', /klaviyo/i, 'Correos automáticos (plan pagado termina el 1-ene-2027)']];
+  async function _egrIa(){
+    const c = document.getElementById('egr-cuerpo');
+    c.innerHTML = '<div class="ld"><div class="sp"></div>Cargando…</div>';
+    const hoy = new Date(), ini = new Date(hoy.getFullYear(), hoy.getMonth() - 11, 1), desde = ini.getFullYear() + '-' + String(ini.getMonth() + 1).padStart(2, '0') + '-01';
+    let r = null, E = [];
+    try {
+      const tk = await _sbSesionAsegurar(), rx = 'claude|claufe|anthropic|grok|chat ?gpt|openai|seevio|eleven|fashn|canva|capcut|midjourney|heygen|runway|kling|higgsfield|freepik|gemini|railway|n8n|supabase|whatsapp|klaviyo';
+      const [a, b] = await Promise.all([_egrRpc('ia_herramientas_mes', {}),
+        fetch(SB_URL + '/rest/v1/egresos?select=fecha,monto,concepto,estado&fecha=gte.' + desde + '&concepto=imatch.' + encodeURIComponent(rx) + '&limit=2000', { headers: { apikey: SB_ANON, Authorization: 'Bearer ' + tk, 'Accept-Profile': 'erp' } }).then(x => x.ok ? x.json() : Promise.reject(new Error('egresos ' + x.status)))]);
+      r = a; E = (b || []).filter(x => !/anul|elimin/i.test(String(x.estado || '')));
+    } catch (e) { c.innerHTML = '<div class="egr-err">' + _egrEsc(String((e && e.message) || e)) + '</div>'; return; }
+    const meses = []; for (let i = 0; i < 12; i++) { const d = new Date(ini.getFullYear(), ini.getMonth() + i, 1); meses.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
+    const mesAct = meses[11], porH = {}, porM = {}; meses.forEach(m => { porM[m] = 0; });
+    E.forEach(x => { const R = IA_REGLAS.find(q => q[1].test(String(x.concepto || ''))), m = String(x.fecha || '').slice(0, 7); if (!R || !(m in porM)) return;
+      const h = porH[R[0]] || (porH[R[0]] = { n: R[0], para: R[2], tot: 0, m: {} }); const v = Number(x.monto) || 0; h.tot += v; h.m[m] = (h.m[m] || 0) + v; porM[m] += v; });
+    const S = v => 'S/ ' + Math.round(+v || 0).toLocaleString('es-PE'), col = k => k === 'rojo' ? 'var(--rd)' : k === 'amarillo' ? 'var(--am)' : k === 'verde' ? 'var(--gn)' : 'var(--mu)';
+    const act = {}; ((r && r.herramientas) || []).forEach(x => { act[x.nombre] = x; });
+    const tot12 = Object.values(porH).reduce((t, h) => t + h.tot, 0), cerr = meses.slice(0, 11).map(m => porM[m]).filter(v => v > 0), prom = cerr.length ? cerr.reduce((t, v) => t + v, 0) / cerr.length : 0, meta = r && r.meta != null ? +r.meta : null;
+    const k = (t, v, cc) => '<div class="egr-kpi"><b' + (cc ? ' style="color:' + cc + '"' : '') + '>' + v + '</b><span>' + t + '</span></div>';
+    const H = Object.values(porH).sort((a, b) => b.tot - a.tot);
+    let h = '<div class="egr-kpis">' + k('Meta al mes', meta != null ? S(meta) : '—') + k('Gastado este mes', S(r && r.total_mes)) + k('Proyectado al cierre', S(r && r.total_proy), col(r && r.color))
+      + k('Promedio mensual (11 meses)', S(prom)) + k('Últimos 12 meses', S(tot12)) + '</div>'
+      + '<div class="card" style="padding:14px;margin-bottom:12px"><div class="ui-blo" style="margin-bottom:8px">Por herramienta</div><div class="tt-w"><table class="tt"><thead><tr><th>Herramienta</th><th>Para qué</th><th class="n">Este mes</th><th class="n">Proyectado</th><th class="n">Prom. 3 meses</th><th class="n">12 meses</th><th class="n">%</th></tr></thead><tbody>'
+      + H.map(x => { const a = act[x.n] || {}; return '<tr><td><span style="color:' + col(a.color) + '">●</span> ' + _egrEsc(x.n) + '</td><td style="color:var(--mu)">' + _egrEsc(x.para || '—') + '</td><td class="n">' + (x.m[mesAct] ? S(x.m[mesAct]) : '—') + '</td><td class="n" style="color:' + col(a.color) + '">' + (a.proy != null ? S(a.proy) : '—') + '</td><td class="n">' + (a.prom3 != null ? S(a.prom3) : '—') + '</td><td class="n">' + S(x.tot) + '</td><td class="n">' + (tot12 ? Math.round(x.tot * 100 / tot12) : 0) + '%</td></tr>'; }).join('')
+      + '<tr class="tt-tot"><td style="font-weight:600">Total</td><td></td><td class="n" style="font-weight:600">' + S(porM[mesAct]) + '</td><td class="n" style="font-weight:600;color:' + col(r && r.color) + '">' + S(r && r.total_proy) + '</td><td></td><td class="n" style="font-weight:600">' + S(tot12) + '</td><td class="n">100%</td></tr></tbody></table></div>'
+      + '<div class="ui-nota" style="margin-top:8px">● verde normal · amarillo hasta +20% del promedio · rojo más. Sale de los egresos registrados.</div></div>'
+      + '<div class="card" style="padding:14px"><div class="ui-blo" style="margin-bottom:8px">Por mes</div><div class="tt-w"><table class="tt"><thead><tr><th>Mes</th><th class="n">Gasto</th><th class="n">Meta</th><th class="n">Diferencia</th></tr></thead><tbody>'
+      + meses.slice().reverse().map(m => { const v = m === mesAct && r ? +r.total_proy || 0 : porM[m], dif = meta != null ? meta - v : null;
+          return '<tr><td>' + m.slice(5) + '/' + m.slice(0, 4) + (m === mesAct ? ' (proyectado)' : '') + '</td><td class="n"' + (m === mesAct ? ' style="color:var(--am)"' : '') + '>' + S(v) + '</td><td class="n">' + (meta != null ? S(meta) : '—') + '</td><td class="n" style="color:' + (dif == null ? 'var(--mu)' : dif >= 0 ? 'var(--gn)' : 'var(--rd)') + '">' + (dif == null ? '—' : (dif >= 0 ? '+' : '−') + S(Math.abs(dif)).replace('S/ ', 'S/ ')) + '</td></tr>'; }).join('')
+      + '</tbody></table></div></div>';
+    c.innerHTML = h;
+  }
   // ── Caja chica v2 · CAJA_V2_30NOV (Pablo): fondo fijo S/1.500 a cargo de Stephanie · gastos con subcategoría → Liquidar → Recargar ──
   //    Referente: fondo fijo (imprest) — la recarga repone exactamente lo liquidado y la caja vuelve al fondo. La recarga NO es egreso.
   async function _egrCaja(){
