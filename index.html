@@ -39449,6 +39449,13 @@ function _fbMasivoBtn() {
     return '<button class="btn bg bs fb-mas" style="font-size:11px" title="Rótulos por courier: Salva, Falabella (Saga), Shalom, Olva" onclick="_rotElegir()">🏷 Rótulos' + (n ? ' · Falabella ' + n : '') + '</button>';
   } catch (_) { return ''; }
 }
+/* 4-dic-2026 (Pablo) · ROTULOS_9X9_4DIC · todos los rótulos se imprimen en el sticker de 9×9 cm, con los márgenes de Salva (0,55 cm arriba/abajo, 0,6 cm a los lados) */
+const ROT_CM = 28.3465, ROT_LADO = 9 * ROT_CM, ROT_MV = 0.55 * ROT_CM, ROT_MH = 0.6 * ROT_CM;
+async function _rot9x9(doc, pagina, recorte) {
+  const [e] = await doc.embedPages([pagina], recorte ? [recorte] : undefined);
+  const s = Math.min((ROT_LADO - 2 * ROT_MH) / e.width, (ROT_LADO - 2 * ROT_MV) / e.height);
+  doc.addPage([ROT_LADO, ROT_LADO]).drawPage(e, { x: (ROT_LADO - e.width * s) / 2, y: (ROT_LADO - e.height * s) / 2, width: e.width * s, height: e.height * s });
+}
 async function _fbRotulosTodos(el, lista) {
   const L = Array.isArray(lista) && lista.length ? lista : _fbPendientes(); if (!L.length) { toast('No hay pedidos Falabella por despachar', 'ok'); return; }
   if (el) { if (el.dataset.v === '1') return; el.dataset.v = '1'; }
@@ -39461,7 +39468,8 @@ async function _fbRotulosTodos(el, lista) {
         const r = await (await fetch(SB_URL + '/functions/v1/falabella-sync', { method: 'POST', headers: { apikey: SB_ANON, Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'rotulo', nro: L[i] }) })).json();
         if (!r || !r.ok || !r.archivo) throw new Error((r && r.msg) || 'no respondió');
         const bin = atob(r.archivo), u8 = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
-        const d = await PDFLib.PDFDocument.load(u8, { ignoreEncryption: true }), pg = await uno.copyPages(d, d.getPageIndices()); pg.forEach(x => uno.addPage(x));
+        const d = await PDFLib.PDFDocument.load(u8, { ignoreEncryption: true });
+        for (const pgx of d.getPages()) { const { width: pw, height: ph } = pgx.getSize(); await _rot9x9(uno, pgx, ph > 500 ? { left: 0, bottom: ph - 352, right: 266, top: ph } : null); }   /* ROTULOS_9X9_4DIC: la etiqueta de Saga viene arriba a la izquierda de una hoja A4: se recorta y va al sticker 9×9 */
         ok.push(L[i]);
       } catch (e) { mal.push(L[i] + ' (' + (e && e.message || e) + ')'); }
     }
@@ -39542,7 +39550,7 @@ async function _shRotulosPdf(L) {
   toast('Armando ' + guias.length + ' rótulos de Shalom…', 'ok');
   try {
     const tk = await _sbSesionAsegurar();
-    const r = await fetch(SB_URL + '/functions/v1/shalom-rotulos', { method: 'POST', headers: { apikey: SB_ANON, Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ guias }) });
+    const r = await fetch(SB_URL + '/functions/v1/shalom-rotulos', { method: 'POST', headers: { apikey: SB_ANON, Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ guias, datos: guias.map(g => { const p = (pRaw || []).find(x => String(x['NroPedido'] || '').trim() === G[g]) || {}; return { guia: g, nombre: String(p['Nombres y Apellidos'] || '').trim(), dni: String(p['DNI'] || '').trim() }; }) }) });
     if (!r.ok) { let m = r.status === 404 ? 'falta instalar la función shalom-rotulos en Supabase' : ''; try { m = (await r.json()).error || m; } catch (_) {} toast('Rótulos Shalom: ' + (m || r.status), 'err'); return; }
     const falt = String(r.headers.get('X-Faltan') || '').split(',').filter(Boolean).map(g => '#' + G[g]);
     const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'Rotulos_Shalom_' + new Date().toISOString().slice(0, 10) + '.pdf'; document.body.appendChild(a); a.click(); a.remove();
