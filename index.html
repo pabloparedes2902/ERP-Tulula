@@ -14882,6 +14882,7 @@ function onDashPeriodoGlobal(mk){
   try { _dashAsesorasCargar(mk); } catch(e){}
   const el = document.getElementById('dash-macro'); if (el) el.innerHTML = renderMacroBand(mk);
   _dashHeroMes = mk; try { renderHeroDiario(); } catch(e){}
+  try { if (window._dvArea === 'ventas') _dvCargar(); } catch(e){}   /* DASH_VENTAS_MATRIZ_4DIC */
 }
 // Selector principal: aplica el período a TODO el dashboard (macro + héroe + todas las tarjetas).
 // Las tarjetas conservan su selector individual para ajustar una sola.
@@ -14894,6 +14895,42 @@ function onDashSelectorPrincipal(mk){
 }
 
 // ── main render ──
+/* DASH_VENTAS_MATRIZ_4DIC (Pablo) · Dashboard de Ventas en dos ejes: arriba los indicadores, a la izquierda la dimensión (canal, asesora, región…).
+   Todo lo cobrado SIN envío, por fecha de pago, del mes elegido arriba. Fuente: public.dash_ventas_matriz (la base calcula, ~0,7 s). */
+const DV_DIMS = [['canal','Canal'],['asesora','Asesora'],['region','Región'],['distrito','Distrito'],['categoria','Categoría'],['tipo','Clientas'],['origen','Origen'],['dia','Día']];
+window._dvDim = window._dvDim || 'canal';
+window._dashArea = function(k){
+  window._dvArea = k;
+  const cab = document.getElementById('dash-area-ventas'); if (!cab) return;
+  document.querySelectorAll('#dash-areas .btn').forEach(b => { const on = b.dataset.area === k; b.style.background = on ? 'var(--ac2)' : ''; b.style.color = on ? '#fff' : ''; b.style.borderColor = on ? 'var(--ac2)' : ''; });
+  let el = cab.nextElementSibling;
+  while (el) { if (k === 'ventas') { if (el.dataset.dvOcul == null) el.dataset.dvOcul = el.style.display || ''; el.style.display = 'none'; } else if (el.dataset.dvOcul != null) { el.style.display = el.dataset.dvOcul; delete el.dataset.dvOcul; } el = el.nextElementSibling; }
+  cab.style.display = k === 'ventas' ? '' : 'none';
+  if (k === 'ventas') _dvCargar();
+};
+window._dvDimIr = function(d){ window._dvDim = d; _dvCargar(); };
+async function _dvCargar(){
+  const z = document.getElementById('dash-area-ventas'); if (!z) return;
+  const mk = ((document.getElementById('dash-periodo-global') || {}).value) || _dashMesVigente(), dim = window._dvDim;
+  const nomD = (DV_DIMS.find(x => x[0] === dim) || DV_DIMS[0])[1];
+  const M = x => Math.round(+x || 0).toLocaleString('es-PE'), kpi = (t, v, tip) => '<div style="text-align:center;padding:10px 14px;min-width:120px"' + (tip ? ' title="' + tip + '"' : '') + '><div style="font-size:11px;font-weight:500;color:var(--mu);text-transform:uppercase">' + t + '</div><div style="font-size:22px;font-weight:600">' + v + '</div></div>';
+  const btns = '<span style="display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;width:max-content;max-width:100%">' + DV_DIMS.map(d => '<button class="btn" onclick="_dvDimIr(\'' + d[0] + '\')" style="text-align:center;white-space:nowrap' + (d[0] === dim ? ';background:var(--ac2);color:#fff;border-color:var(--ac2)' : '') + '">' + d[1] + '</button>').join('') + '</span>';
+  z.innerHTML = '<div class="card" style="margin-bottom:14px"><div class="ui-blo-h" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div class="ct" style="margin:0">Ventas por ' + nomD.toLowerCase() + '</div>' + btns + '</div><div id="dv-cuerpo"><div class="ld"><div class="sp"></div>Cargando…</div></div></div>';
+  let d;
+  try { if (!(await _egrListo())) throw new Error('Sin conexión con la base'); d = await window._egrRpc('dash_ventas_matriz', { p_mes: mk, p_dim: dim }); }
+  catch (e) { const c = document.getElementById('dv-cuerpo'); if (c) c.innerHTML = '<div class="empty">' + esc(e.message || e) + '</div>'; return; }
+  if (window._dvDim !== dim) return;
+  const c = document.getElementById('dv-cuerpo'); if (!c) return;
+  const T = d.tot || {}, F = d.filas || [], tv = F.reduce((a, x) => a + (+x.v || 0), 0);
+  c.innerHTML = '<div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin:6px 0 12px">'
+    + kpi('Ventas', 'S/ ' + M(T.v), 'Cobrado sin envío, por fecha de pago') + kpi('Pedidos', M(T.n)) + kpi('Prendas', M(T.u)) + kpi('Ticket', 'S/ ' + M(T.t), 'Sin envío')
+    + kpi('% Recurrentes', (T.r == null ? '—' : Math.round(T.r) + '%'), 'Clientas con 2 o más pedidos hasta este mes') + kpi('Conversión', '—', 'Se une con los chats del Embudo en el siguiente paso') + '</div>'
+    + (!F.length ? '<div class="empty">Sin datos</div>' : '<div class="tt-w"><table class="tt"><thead><tr><th>' + nomD + '</th><th>Ventas</th><th>%</th><th>Pedidos</th><th>Prendas</th><th>Ticket</th><th>% Recurrentes</th></tr></thead><tbody>'
+    + F.map(x => '<tr><td style="font-weight:600">' + esc(x.k) + '</td><td data-v="' + (+x.v || 0) + '">' + M(x.v) + '</td><td data-v="' + (+x.v || 0) + '">' + (tv ? Math.round((+x.v || 0) / tv * 100) : 0) + '%</td><td>' + M(x.n) + '</td><td>' + M(x.u) + '</td><td data-v="' + (+x.t || 0) + '">' + (x.t == null ? '—' : M(x.t)) + '</td><td data-v="' + (+x.r || 0) + '">' + (x.r == null ? '—' : Math.round(x.r) + '%') + '</td></tr>').join('')
+    + '<tr data-fijo class="tt-tot"><td style="font-weight:600">Total</td><td style="font-weight:600">' + M(tv) + '</td><td style="font-weight:600">100%</td><td style="font-weight:600">' + M(dim === 'categoria' || dim === 'distrito' ? F.reduce((a, x) => a + (+x.n || 0), 0) : T.n) + '</td><td style="font-weight:600">' + M(F.reduce((a, x) => a + (+x.u || 0), 0)) + '</td><td></td><td></td></tr>'
+    + '</tbody></table></div>');
+}
+window._dvCargar = _dvCargar;
 function renderDash(r) {
   const c30 = r.cambios30 || {count:0, prendas:0, pct:0};
   const meses = Object.keys(r.semana||{});
@@ -14907,7 +14944,10 @@ function renderDash(r) {
   let h = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap">'
     + '<span style="display:flex;align-items:center;gap:8px"><span class="ui-nota">Período</span>'
     +   '<select id="dash-periodo-global" onchange="onDashSelectorPrincipal(this.value)" style="'+_selSt+'">'+_gopts+'</select></span>'   /* 26-oct (Pablo) · un solo selector para todo el Dashboard */
-    + '</div>';
+    + '<span id="dash-areas" style="display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;width:max-content">'   /* DASH_VENTAS_MATRIZ_4DIC (Pablo) · un dashboard por área; mismo ancho */
+    +   [['gral','General'],['ventas','Ventas']].map(a => '<button class="btn" data-area="' + a[0] + '" onclick="_dashArea(\'' + a[0] + '\')" style="text-align:center;white-space:nowrap">' + a[1] + '</button>').join('')
+    + '</span></div><div id="dash-area-ventas" style="display:none"></div>';
+  setTimeout(function(){ try { _dashArea(window._dvArea || 'gral'); } catch(e){} }, 0);
   h += '<div id="dash-macro">'+renderMacroBand(_mk0)+'</div>';
 
   // ── Gráfico héroe: facturación diaria, mes vs mes anterior + semáforo (Fase 1) ──
@@ -39696,9 +39736,9 @@ function _rotDibujar(out, fb, fr, logo, d, rgb) {
   const CM = 28.3465, LADO = 9 * CM, MV = 0.55 * CM, MH = 0.6 * CM, W = LADO - 2 * MH, H = LADO - 2 * MV, negro = rgb(0, 0, 0), gris = rgb(0.3, 0.3, 0.3);
   const envolver = (t, f, z, max) => { const r = []; let l = ''; for (const x of String(t || '').split(' ')) { const k = l ? l + ' ' + x : x; if (f.widthOfTextAtSize(k, z) > W && l) { r.push(l); l = x; } else l = k; } if (l) r.push(l); return r.slice(0, max); };
   const plan = k => { const o = [], add = x => o.push(x);
-    add({ t: 'cab', a: 22 * k }); add({ t: 'raya', a: 9 * k, g: 1.8 }); add({ t: 'dos', a: 38 * k }); add({ t: 'raya', a: 10 * k, g: 0.9 });
+    add({ t: 'cab', a: 22 * k }); add({ t: 'raya', a: 9 * k, g: 1.8 }); if (d.orden) { add({ t: 'dos', a: 38 * k }); add({ t: 'raya', a: 10 * k, g: 0.9 }); }
     add({ t: 'etq', s: 'DESTINATARIO', a: 11 * k, z: 8 * k }); for (const l of envolver(d.nombre, fb, 17 * k, 2)) add({ t: 'txt', s: l, f: fb, z: 17 * k, a: 19 * k });
-    add({ t: 'txt', s: 'DNI ' + d.dni + (d.tel ? '  ·  ' + d.tel : ''), f: fb, z: 14 * k, a: 17 * k }); add({ t: 'raya', a: 10 * k, g: 0.9 });
+    add({ t: 'txt', s: d.dni ? 'DNI ' + d.dni + (d.tel ? '  ·  ' + d.tel : '') : 'CEL. ' + d.tel, f: fb, z: 14 * k, a: 17 * k }); add({ t: 'raya', a: 10 * k, g: 0.9 });
     add({ t: 'etq', s: d.etqDestino, a: 11 * k, z: 8 * k }); for (const l of envolver(d.agencia, fb, 17 * k, 2)) add({ t: 'txt', s: l, f: fb, z: 17 * k, a: 19 * k });
     for (const l of envolver(d.dir, fr, 11 * k, 3)) add({ t: 'txt', s: l, f: fr, z: 11 * k, a: 13 * k });
     return { o, h: o.reduce((s, x) => s + x.a, 0) }; };
@@ -39715,7 +39755,7 @@ function _rotDibujar(out, fb, fr, logo, d, rgb) {
       if (d.codigo) { const xc = x + W - fb.widthOfTextAtSize(d.codigo, zv); p.drawText('CÓDIGO', { x: xc, y: y + 29 * k, size: 8 * k, font: fr, color: gris }); p.drawText(d.codigo, { x: xc, y: y + 3 * k, size: zv, font: fb }); } } }
 }
 /* 4-dic 15:40 (Pablo) · INDRIVER_ROTULO_4DIC · rótulo 9×9 para envíos express InDriver (Lima, a domicilio): mismo diseño Tulula que Olva/Shalom,
-   con N° de pedido grande, destinataria, DNI y celular, distrito grande y dirección + referencia completas para el conductor. No necesita guía. */
+   4-dic 16:00 (Pablo): sin DNI ni N° de pedido, dice EXPRESS (no InDriver) + fecha de envío como Salva; nombre, celular, distrito y dirección exacta con referencia. Logo Tulula. */
 async function _inRotulosPdf(L) {
   try {
     const PDFLib = await _pdfLibCargar(), out = await PDFLib.PDFDocument.create(), fb = await out.embedFont(PDFLib.StandardFonts.HelveticaBold), fr = await out.embedFont(PDFLib.StandardFonts.Helvetica);
@@ -39723,12 +39763,14 @@ async function _inRotulosPdf(L) {
     const limpio = t => String(t || '').replace(/\s+/g, ' ').replace(/[^\x20-\x7E -ÿ]/g, '').trim();
     L.forEach(n => {
       const p = (pRaw || []).find(x => String(x['NroPedido'] || '').trim() === n) || {};
-      _rotDibujar(out, fb, fr, logo, { courier: 'INDRIVER', sub: 'EXPRESS · A DOMICILIO', etqOrden: 'N° DE PEDIDO', orden: limpio(n), codigo: '',
-        nombre: limpio(p['Nombres y Apellidos']), dni: limpio(p['DNI']), tel: limpio(p['Celular']), etqDestino: 'DISTRITO',
+      const fe = String(p['Fecha Envio'] || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/), hoy = new Date();
+      const fecha = fe ? fe[3] + '/' + fe[2] + '/' + fe[1] : String(hoy.getDate()).padStart(2, '0') + '/' + String(hoy.getMonth() + 1).padStart(2, '0') + '/' + hoy.getFullYear();
+      _rotDibujar(out, fb, fr, logo, { courier: 'EXPRESS', sub: 'ENVÍO ' + fecha, etqOrden: '', orden: '', codigo: '',
+        nombre: limpio(p['Nombres y Apellidos']), dni: '', tel: limpio(p['Celular']), etqDestino: 'DISTRITO',
         agencia: limpio(p['Distrito'] || p['Provincia']), dir: limpio([p['Direccion'], p['Referencia'] ? 'Ref: ' + p['Referencia'] : ''].filter(Boolean).join(' · ')) }, PDFLib.rgb);
     });
-    const u = URL.createObjectURL(new Blob([await out.save()], { type: 'application/pdf' })), el = document.createElement('a'); el.href = u; el.download = 'Rotulos_InDriver_' + new Date().toISOString().slice(0, 10) + '.pdf'; document.body.appendChild(el); el.click(); el.remove();
-    toast(L.length + ' rótulos InDriver en 9×9', 'ok');
+    const u = URL.createObjectURL(new Blob([await out.save()], { type: 'application/pdf' })), el = document.createElement('a'); el.href = u; el.download = 'Rotulos_Express_' + new Date().toISOString().slice(0, 10) + '.pdf'; document.body.appendChild(el); el.click(); el.remove();
+    toast(L.length + ' rótulos Express en 9×9', 'ok');
   } catch (e) { toast('Rótulos InDriver: ' + (e && e.message || e), 'err'); }
 }
 /* 4-dic 15:40 (Pablo) · CAJAS_CONFIG_4DIC · Rótulos › ⚙ Cajas: Pablo/logística editan los puntos por prenda, cuántos puntos entran en una caja estándar
