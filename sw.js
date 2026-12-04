@@ -10,7 +10,7 @@
 //
 // Versionado: subí SW_VERSION cuando cambies estrategias para forzar invalidación.
 // ══════════════════════════════════════════════════════════════
-const SW_VERSION = 'tulula-20261204-064023';
+const SW_VERSION = 'tulula-20261204-070532';
 /* ACCESS_2DIC · con Cloudflare Access delante, una respuesta puede ser la pantalla de ingreso (redirigida a otro sitio).
    Esa respuesta NUNCA se guarda como si fuera el ERP; si es una página, se manda al navegador a ingresar. */
 self._propio = _propio;
