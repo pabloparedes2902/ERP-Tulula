@@ -41,11 +41,11 @@ function _pipVars(z){
   return [{ t: '', txt: '', vis: '', ref: '', esc: e.length ? e : [{ s: '0–3 s', toma: '', txt: '', voz: '' }], creativo_id: (z && z.creativo_id) || null }];
 }
 function _pipResultado(z){
-  const cods = _pipVars(z).map(v => v.cod).filter(Boolean);
-  if (!cods.length) return typeof _plResultado === 'function' ? _plResultado(z) : null;
-  const F = ((typeof MK !== 'undefined' && MK && MK.filas) || []).filter(r => !r._grupo && cods.some(cod => (' ' + String(r.anuncio || '') + ' ').includes(' ' + cod + ' ')));
-  let ven = 0, gasto = 0; F.forEach(r => { const h = typeof MKH !== 'undefined' && MKH && MKH[String(r.ad_id)]; ven += h ? (+h.ventas_vida || 0) : (+((r.act || {}).pedidos) || 0); gasto += h ? (+h.gasto_vida || 0) : (+((r.act || {}).gasto) || 0); });
-  return { n: F.length, ven, gasto, on: F.some(r => r._on) };
+  const R = _pipVars(z).map(v => v.cod ? _pipResVar(v.cod) : null).filter(Boolean);
+  if (!R.length) return typeof _plResultado === 'function' ? _plResultado(z) : null;
+  const t = { n: 0, ven: 0, gasto: 0, ing: 0, on: false, acc: '' };
+  R.forEach(r => { t.n += r.n; t.ven += r.ven; t.gasto += r.gasto; t.ing += r.ing; t.on = t.on || r.on; if (_pipAccPeso(r.acc) < _pipAccPeso(t.acc)) t.acc = r.acc; });
+  t.roas = t.gasto ? t.ing / t.gasto : null; t.ganador = R.some(r => r.acc === 'ESCALAR'); return t;
 }
 const _pipFormato = z => (z.campos || {}).formato || (z.tipo === 'estatico' ? 'Estático' : 'Video');
 const _pipTitulo = z => { const c = z.campos || {}; return c.titulo || [c.prod, c.ang].filter(Boolean).join(' · ') || 'Sin nombre'; };
@@ -120,7 +120,7 @@ function pipPintar(){
 function pipVista(v){ PIP.vista = v; try { localStorage.setItem('pip_vista', v); } catch (_) {} pipPintar(); }
 function _pipTarjeta(z){
   const c = z.campos || {}, col = _pipCol(z), en = _pipEntrega(z), sm = en && ['aire', 'biblioteca', 'pausa'].indexOf(col) < 0 ? _pipSem(en.d) : null, ck = _pipChkN(z), nv = _pipVars(z).length;
-  let res = ''; if (col === 'aire'){ const r = _pipResultado(z) || {}; res = '<div class="pip-res"><b class="' + (r.ven > 0 ? 'ok' : '') + '">' + (r.ven || 0) + ' venta' + (r.ven === 1 ? '' : 's') + '</b> · S/ ' + Math.round(r.gasto || 0) + (r.ven ? ' · S/ ' + Math.round(r.gasto / r.ven) + ' c/u' : '') + '</div>'; }
+  let res = ''; if (col === 'aire'){ const r = _pipResultado(z) || {}; res = '<div class="pip-res">' + (r.ganador ? '<span class="pip-chip s-ok">🏆 Ganador</span> ' : '') + '<b class="' + (r.ven > 0 ? 'ok' : '') + '">' + (r.ven || 0) + ' venta' + (r.ven === 1 ? '' : 's') + '</b>' + (r.roas != null ? ' · ROAS ' + r.roas.toFixed(1) : '') + ' · S/ ' + Math.round(r.gasto || 0) + (r.ven ? ' · S/ ' + Math.round(r.gasto / r.ven) + ' c/u' : '') + (r.acc ? '<div class="pip-m">Motor: ' + esc(r.acc) + '</div>' : '') + '</div>'; }
   return '<div class="pip-card' + (sm ? ' s-' + sm.c : '') + '" draggable="true" ondragstart="pipDrag(event,' + z.id + ')" onclick="pipFicha(' + z.id + ')">'
     + '<div class="pip-ct"><span class="pip-cod">#' + z.id + '</span> ' + esc(_pipTitulo(z)) + '</div>'
     + '<div class="pip-cl">👗 ' + esc([c.prod, c.color].filter(Boolean).join(' · ') || '—') + '</div>'
@@ -141,16 +141,16 @@ function _pipFilas(V){
   const nomCol = k => (PIP_COLS.find(x => x[0] === k) || ['', '', k])[2];
   const R = V.map(z => { const c = z.campos || {}, en = _pipEntrega(z), col = _pipCol(z), r = col === 'aire' ? _pipResultado(z) || {} : null, hs = _pipHist(z);
     const ult = hs.H.length ? hs.H[hs.H.length - 1].t : Date.parse(z.creado), pr = { Alta: 0, Media: 1, Baja: 2 }[c.prioridad];
-    return { z, id: z.id, tit: _pipTitulo(z), prod: c.prod || '', color: c.color || '', form: _pipFormato(z), col, est: PIP_COLS.findIndex(x => x[0] === col), resp: _pipResp(z), ent: en && en.d ? en.d.getTime() : 9e15, pri: pr == null ? 3 : pr, nv: _pipVars(z).length, dias: ult ? Date.now() - ult : 0, ven: r ? r.ven || 0 : -1 }; });
+    return { z, id: z.id, tit: _pipTitulo(z), prod: c.prod || '', color: c.color || '', form: _pipFormato(z), col, est: PIP_COLS.findIndex(x => x[0] === col), resp: _pipResp(z), ent: en && en.d ? en.d.getTime() : 9e15, pri: pr == null ? 3 : pr, nv: _pipVars(z).length, dias: ult ? Date.now() - ult : 0, ven: r ? r.ven || 0 : -1, roas: r && r.roas != null ? r.roas : -1, acc: (r && r.acc) || '' }; });
   const k = PIP.ord, s = PIP.asc ? 1 : -1; R.sort((a, b) => (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * s || a.id - b.id);
   const th = (key, t, cl) => '<th class="' + (cl || '') + '" onclick="PIP.asc=PIP.ord===\'' + key + '\'?!PIP.asc:true;PIP.ord=\'' + key + '\';pipPintar()">' + t + (PIP.ord === key ? (PIP.asc ? ' ▲' : ' ▼') : '') + '</th>';
   if (!R.length) return '<div class="pip-m" style="padding:14px">Sin conceptos con ese filtro.</div>';
   return '<div class="pip-tw"><table class="pip-t"><thead><tr>' + th('id', 'Código') + th('tit', 'Concepto', 'iz') + th('prod', 'Prenda', 'iz') + th('color', 'Color', 'iz') + th('form', 'Formato') + th('est', 'Estado') + th('resp', 'Responsable')
-    + th('ent', 'Entrega') + th('pri', 'Prioridad') + th('nv', 'Variantes', 'de') + th('dias', 'En el estado', 'de') + th('ven', 'Ventas', 'de') + '</tr></thead><tbody>'
+    + th('ent', 'Entrega') + th('pri', 'Prioridad') + th('nv', 'Variantes', 'de') + th('dias', 'En el estado', 'de') + th('ven', 'Ventas', 'de') + th('roas', 'ROAS', 'de') + th('acc', 'Motor') + '</tr></thead><tbody>'
     + R.map(x => { const sm = x.ent < 9e15 && ['aire', 'biblioteca', 'pausa'].indexOf(x.col) < 0 ? _pipSem(new Date(x.ent)) : null;
       return '<tr onclick="pipFicha(' + x.id + ')"><td>#' + x.id + '</td><td class="iz"><b>' + esc(x.tit) + '</b></td><td class="iz">' + esc(x.prod) + '</td><td class="iz">' + esc(x.color) + '</td><td>' + esc(x.form) + '</td>'
         + '<td>' + (PIP_COLS[x.est] || ['', ''])[1] + ' ' + esc(nomCol(x.col)) + '</td><td>' + esc(x.resp) + '</td><td>' + (x.ent < 9e15 ? '<span class="' + (sm ? 's-' + sm.c : '') + '">' + _plF(new Date(x.ent)) + '</span>' : '—') + '</td>'
-        + '<td>' + esc((x.z.campos && x.z.campos.prioridad) || '—') + '</td><td class="de">' + x.nv + '</td><td class="de">' + _pipDias(x.dias) + '</td><td class="de">' + (x.ven < 0 ? '—' : x.ven) + '</td></tr>'; }).join('')
+        + '<td>' + esc((x.z.campos && x.z.campos.prioridad) || '—') + '</td><td class="de">' + x.nv + '</td><td class="de">' + _pipDias(x.dias) + '</td><td class="de">' + (x.ven < 0 ? '—' : x.ven) + '</td><td class="de">' + (x.roas < 0 ? '—' : x.roas.toFixed(1)) + '</td><td>' + esc(x.acc || '—') + '</td></tr>'; }).join('')
     + '</tbody></table></div>';
 }
 
@@ -236,6 +236,7 @@ function _pipFichaPintar(){
       + '</tbody></table><button class="pip-b" onclick="pipEscAgregar()">＋ Escena</button>';
   }
   h += _pipArchivoHtml(v, i);   /* Fase 3: el archivo final vive en la ficha; al aprobar pasa solo a Biblioteca */
+  h += _pipResultadosHtml();   /* Fase 4: resultados por variante + Hacer variante */
   /* comentarios */
   const C = (z && z.coms) || [];
   h += '<div class="pip-sec">⏳ Comentarios de edición</div>'
@@ -360,6 +361,7 @@ const PIP_CSS = `
 .pip-esc td:first-child{width:80px}
 .pip-acc{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}.pip-arch{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.pip-arch img,.pip-arch video{height:180px;max-width:100%;border-radius:8px;border:1px solid var(--bd);background:var(--bg)}
 .pip-file{display:inline-flex;align-items:center}.pip-ia{font-size:12px;color:var(--txt2)}.pip-ia.no{color:var(--bad)}.pip-ia.si{color:var(--ok)}.pip-iab{background:var(--card);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px}
+.pip-rt{margin-bottom:8px;border:1px solid var(--bd);border-radius:8px}
 .pip-up{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .pip-coms{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}.pip-com{background:var(--card);border-radius:8px;padding:6px 9px}
 .pip-cnew{display:flex;gap:6px;align-items:flex-end}.pip-cnew .pip-ta{margin-top:0}
@@ -453,3 +455,52 @@ function _pipIaItem(K, k, j){ const ia = _pipIa(K); if (!ia) return ''; const it
   return ' <span class="pip-ia ' + (it.r === 'si' ? 'si' : 'no') + '">🤖 ' + (it.r === 'si' ? '✓' : '✗ ' + esc(it.nota || '')) + '</span>'; }
 function _pipIaResumen(K){ const ia = _pipIa(K); if (!ia) return '';
   return '<div class="pip-iab">🤖 <b>V' + (PIP.vi + 1) + ' · nota ' + ia.total + '/10</b> · ' + esc(ia.veredicto || '') + (ia.mejoras && ia.mejoras.length ? '<ol style="margin:4px 0 0 18px;padding:0">' + ia.mejoras.map(m => '<li>' + esc(m) + '</li>').join('') + '</ol>' : '') + '</div>'; }
+
+/* ══ FASE 4 (5-dic, Pablo): resultados en la tarjeta y en la ficha + «Hacer variante» del ganador ══
+   Ganador = el motor de Anuncios sugiere ESCALAR (regla de Pablo 21-nov: una sola fuente de información). */
+const PIP_ACC_ORDEN = ['ESCALAR', 'NO TOCAR', 'MANTENER', 'EVALUAR', 'ENCENDER', 'NUEVO', 'APAGAR', 'APAGADO'];
+const _pipAccPeso = a => { const i = PIP_ACC_ORDEN.indexOf(a); return i < 0 ? 99 : i; };
+function _pipResVar(cod){
+  const F = ((typeof MK !== 'undefined' && MK && MK.filas) || []).filter(r => !r._grupo && (' ' + String(r.anuncio || '') + ' ').includes(' ' + cod + ' '));
+  const t = { cod, n: F.length, ven: 0, gasto: 0, ing: 0, on: false, acc: '' };
+  F.forEach(r => { const h = typeof MKH !== 'undefined' && MKH && MKH[String(r.ad_id)], a = r.act || {};
+    t.ven += h ? (+h.ventas_vida || 0) : (+a.pedidos || 0); t.gasto += h ? (+h.gasto_vida || 0) : (+a.gasto || 0); t.ing += h ? (+h.ing_vida || 0) : (+a.ingreso || +a.ing || 0);
+    t.on = t.on || !!r._on; const ac = r._au && r._au.a; if (ac && _pipAccPeso(ac) < _pipAccPeso(t.acc)) t.acc = ac; });
+  t.roas = t.gasto ? t.ing / t.gasto : null; return t;
+}
+function _pipResultadosHtml(){
+  const E = PIP.ed; if (!E || !E.id) return ''; const V = E.var.map((v, i) => ({ v, i })).filter(x => x.v.cod); if (!V.length) return '';
+  const R = V.map(x => Object.assign(_pipResVar(x.v.cod), { i: x.i })), algo = R.some(r => r.n);
+  return '<div class="pip-sec">📈 Resultados</div>' + (!algo ? '<div class="pip-m">Todavía no hay anuncios con este código. Paola lo crea desde Biblioteca › Por usar con 🚀.</div>'
+    : '<table class="pip-t pip-rt"><thead><tr><th class="iz">Variante</th><th class="de">Anuncios</th><th class="de">Gasto</th><th class="de">Ventas</th><th class="de">ROAS</th><th class="de">Costo por venta</th><th>Motor</th></tr></thead><tbody>'
+      + R.map(r => '<tr><td class="iz"><b>V' + (r.i + 1) + '</b> <span class="pip-m">' + esc(r.cod) + '</span>' + (r.acc === 'ESCALAR' ? ' 🏆' : '') + '</td><td class="de">' + r.n + (r.on ? ' 🟢' : '') + '</td><td class="de">S/ ' + Math.round(r.gasto) + '</td><td class="de">' + r.ven + '</td><td class="de">' + (r.roas != null ? r.roas.toFixed(1) : '—') + '</td><td class="de">' + (r.ven ? 'S/ ' + Math.round(r.gasto / r.ven) : '—') + '</td><td>' + esc(r.acc || '—') + '</td></tr>').join('') + '</tbody></table>')
+    + '<div class="pip-up"><button class="pip-b ok" onclick="pipVariantePedir()">🔁 Hacer variante</button><span class="pip-m">copia el concepto y cambia un solo elemento</span></div>';
+}
+/* referentes: la variante de un ganador cambia UNA cosa (hook, modelo, escena, texto o formato) y conserva la idea */
+const PIP_CAMBIA = [['hook', 'El hook (los primeros 3 s o el titular)'], ['tal', 'La modelo'], ['form', 'La escena o contexto'], ['texto', 'El texto o el ángulo de la oferta'], ['formato', 'El formato (estático ↔ carrusel ↔ video)']];
+function pipVariantePedir(){
+  let b = document.getElementById('pipVa'); if (!b){ b = document.createElement('div'); b.id = 'pipVa'; b.className = 'mkmodal'; document.body.appendChild(b); }
+  b.innerHTML = '<div class="mkmodal-in" style="max-width:460px;position:relative"><button type="button" class="mkx" onclick="document.getElementById(\'pipVa\').style.display=\'none\'" title="Cerrar">&#10005;</button>'
+    + '<b style="font-size:14px">🔁 ¿Qué cambia en la variante?</b><div class="pip-m" style="margin:4px 0 8px">Recomendado: cambiar una sola cosa, así se sabe qué hizo la diferencia.</div>'
+    + PIP_CAMBIA.map((c, i) => '<label style="display:flex;gap:6px;margin:5px 0;font-size:13px;cursor:pointer"><input type="radio" name="pipVaR" value="' + c[0] + '"' + (i ? '' : ' checked') + '> ' + c[1] + '</label>').join('')
+    + '<div style="text-align:right;margin-top:8px"><button class="pip-b ok" onclick="pipHacerVariante()">Crear variante</button></div></div>';
+  b.style.display = 'flex';
+}
+function _pipVarianteDatos(E, cambia){
+  const R = E.var.map(v => ({ v, r: v.cod ? _pipResVar(v.cod) : null }));
+  const mejor = (R.filter(x => x.r).sort((a, b) => _pipAccPeso(a.r.acc) - _pipAccPeso(b.r.acc) || (b.r.roas || 0) - (a.r.roas || 0))[0] || R[0]).v;
+  const nom = (PIP_CAMBIA.find(c => c[0] === cambia) || ['', cambia])[1].split(' (')[0].toLowerCase();
+  const campos = Object.assign({}, E.campos, { mix: 'variante', base: E.id, base_cod: mejor.cod || '', cambia, titulo: (E.campos.titulo || E.campos.prod || 'Concepto') + ' · variante de #' + E.id + ' (' + nom + ')', entrega: '' });
+  if (cambia === 'hook') campos.hook = ''; if (cambia === 'tal') campos.tal = ''; if (cambia === 'form') campos.form = '';
+  const v = { t: mejor.t || '', txt: mejor.txt || '', vis: mejor.vis || '', ref: mejor.ref || '', esc: (mejor.esc || []).map(e => Object.assign({}, e)) };
+  if (cambia === 'hook'){ v.t = ''; if (v.esc[0]) v.esc[0] = Object.assign({}, v.esc[0], { voz: '', txt: '' }); }
+  return { campos, v, nom, mejor };
+}
+async function pipHacerVariante(){
+  const E = PIP.ed; if (!E || !E.id) return; const sel = document.querySelector('input[name="pipVaR"]:checked'), cambia = sel ? sel.value : 'hook';
+  document.getElementById('pipVa').style.display = 'none'; const D = _pipVarianteDatos(E, cambia);
+  try { const r = await _plRpc('mk_pieza_guardar', { p_id: null, p_sesion: null, p_tipo: E.z ? E.z.tipo : 'estatico', p_campos: D.campos, p_guion: { v: 2, var: [D.v], t: D.v.t }, p_foto: null, p_origen: 'variante:' + E.id });
+    const id = (r.fila || {}).id; await _plRpc('mk_pieza_comentar', { p_id: id, p_texto: 'Variante de #' + E.id + (D.mejor.cod ? ' (' + D.mejor.cod + ')' : '') + ': cambia ' + D.nom + '. Lo demás se mantiene.' });
+    PIP.msg = '<span class="bien">✓ Variante #' + id + ' creada en 💡 Concepto (cambia ' + esc(D.nom) + ').</span>'; await plCargar(); pipPintar(); pipFicha(id);
+  } catch (e) { const r2 = document.getElementById('pipFRes'); if (r2) r2.innerHTML = '<span class="mal">' + esc(e.message) + '</span>'; }
+}
