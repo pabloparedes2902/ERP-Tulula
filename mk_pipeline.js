@@ -124,9 +124,11 @@ function _pipTarjeta(z){
 function _pipTablero(V){
   const grupos = { concepto: ['Borrador', 'Aprobado'], produccion: ['Completado', 'En proceso'], cambios: ['Por corregir'], aprobado: ['Por usar', 'Al aire'] };
   return '<div class="pip-tab">' + PIP_COLS.map(([k, ic, nom, color]) => { const L = V.filter(z => _pipCol(z) === k);
-    const cuerpo = grupos[k].map(g => { const G = L.filter(z => _pipSubTxt(z) === g); return G.length ? (grupos[k].length > 1 ? '<div class="pip-gr">' + g + ' · ' + G.length + '</div>' : '') + G.map(_pipTarjeta).join('') : ''; }).join('');
+    const BB = k === 'aprobado' ? _pipBiblioteca(MKPL.pz || [], V) : [];
+    const cuerpo = grupos[k].map(g => { const G = L.filter(z => _pipSubTxt(z) === g), GB = BB.filter(f => _pipBibSub(f) === g), n = G.length + GB.length;
+      return n ? (grupos[k].length > 1 ? '<div class="pip-gr">' + g + ' · ' + n + '</div>' : '') + G.map(_pipTarjeta).join('') + GB.map(_pipBibTarjeta).join('') : ''; }).join('');
     return '<div class="pip-colu" ondragover="event.preventDefault();this.classList.add(\'sob\')" ondragleave="this.classList.remove(\'sob\')" ondrop="this.classList.remove(\'sob\');pipDrop(event,\'' + k + '\')">'
-      + '<div class="pip-colh"><i style="background:' + color + '"></i>' + ic + ' ' + nom + ' <span>' + L.length + '</span></div>' + cuerpo
+      + '<div class="pip-colh"><i style="background:' + color + '"></i>' + ic + ' ' + nom + ' <span>' + (L.length + BB.length) + '</span></div>' + cuerpo
       + (k === 'concepto' ? '<button class="pip-nuevo" onclick="pipFicha(null)">＋ Nuevo concepto</button>' : '') + '</div>'; }).join('') + '</div>';
 }
 function _pipFilas(V){
@@ -423,18 +425,18 @@ function _pipVarianteDatos(E, cambia){
   const R = E.var.map(v => ({ v, r: v.cod ? _pipResVar(v.cod) : null }));
   const mejor = (R.filter(x => x.r).sort((a, b) => _pipAccPeso(a.r.acc) - _pipAccPeso(b.r.acc) || (b.r.roas || 0) - (a.r.roas || 0))[0] || R[0]).v;
   const nom = (PIP_CAMBIA.find(c => c[0] === cambia) || ['', cambia])[1].split(' (')[0].toLowerCase();
-  const campos = Object.assign({}, E.campos, { mix: 'variante', base: E.id, base_cod: mejor.cod || '', cambia, titulo: (E.campos.titulo || E.campos.prod || 'Concepto') + ' · variante de #' + E.id + ' (' + nom + ')', entrega: '' });
+  const campos = Object.assign({}, E.campos, { mix: 'variante', base: E.id, base_cod: mejor.cod || '', cambia, titulo: (E.campos.titulo || E.campos.prod || 'Concepto') + ' · variante de ' + (E.id ? '#' + E.id : mejor.cod) + ' (' + nom + ')', entrega: '' });
   if (cambia === 'hook') campos.hook = ''; if (cambia === 'tal') campos.tal = ''; if (cambia === 'form') campos.form = '';
   const v = { t: mejor.t || '', txt: mejor.txt || '', vis: mejor.vis || '', ref: mejor.ref || '', esc: (mejor.esc || []).map(e => Object.assign({}, e)) };
   if (cambia === 'hook'){ v.t = ''; if (v.esc[0]) v.esc[0] = Object.assign({}, v.esc[0], { voz: '', txt: '' }); }
   return { campos, v, nom, mejor };
 }
 async function pipHacerVariante(){
-  const E = PIP.ed; if (!E || !E.id) return; const sel = document.querySelector('input[name="pipVaR"]:checked'), cambia = sel ? sel.value : 'hook';
+  const E = PIP._bib ? _pipBibE(PIP._bib) : PIP.ed; PIP._bib = null; if (!E || !(E.id || E.var[0].cod)) return; const sel = document.querySelector('input[name="pipVaR"]:checked'), cambia = sel ? sel.value : 'hook';
   document.getElementById('pipVa').style.display = 'none'; const D = _pipVarianteDatos(E, cambia);
-  try { const r = await _plRpc('mk_pieza_guardar', { p_id: null, p_sesion: null, p_tipo: E.z ? E.z.tipo : 'estatico', p_campos: D.campos, p_guion: { v: 2, var: [D.v], t: D.v.t }, p_foto: null, p_origen: 'variante:' + E.id });
+  try { const r = await _plRpc('mk_pieza_guardar', { p_id: null, p_sesion: null, p_tipo: E.z ? E.z.tipo : 'estatico', p_campos: D.campos, p_guion: { v: 2, var: [D.v], t: D.v.t }, p_foto: null, p_origen: 'variante:' + (E.id || D.mejor.cod) });
     const id = (r.fila || {}).id; if (_plYoAprueba()) await _plRpc('mk_pieza_paso', { p_id: id, p_paso: 'aprobado', p_coment: null });
-    await _plRpc('mk_pieza_comentar', { p_id: id, p_texto: 'Variante de #' + E.id + (D.mejor.cod ? ' (' + D.mejor.cod + ')' : '') + ': cambia ' + D.nom + '. Lo demás se mantiene.' });
+    await _plRpc('mk_pieza_comentar', { p_id: id, p_texto: 'Variante de ' + (E.id ? '#' + E.id : 'Biblioteca') + (D.mejor.cod ? ' (' + D.mejor.cod + ')' : '') + ': cambia ' + D.nom + '. Lo demás se mantiene.' });
     PIP.msg = '<span class="bien">✓ Variante creada en 💡 Concepto (cambia ' + esc(D.nom) + ').</span>'; await plCargar(); pipPintar(); pipFicha(id);
   } catch (e) { _pipAviso(esc(e.message)); }
 }
@@ -488,6 +490,7 @@ const PIP_CSS = `
 .pip-colh{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;padding:2px 4px 8px;position:sticky;top:-8px;background:var(--panel);z-index:1}.pip-colh i{width:8px;height:8px;border-radius:50%;display:inline-block}.pip-colh span{color:var(--txt2);font-weight:500;margin-left:auto}
 .pip-gr{font-size:11px;font-weight:500;color:var(--txt2);text-transform:uppercase;margin:6px 4px 4px}
 .pip-card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;margin-bottom:8px;cursor:pointer;font-size:13px}.pip-card:hover{border-color:var(--hover)}.pip-card.pausa{opacity:.6}
+.pip-card.bib{border-style:dashed}.pip-mini{width:100%;max-height:120px;object-fit:cover;border-radius:6px;margin-bottom:6px;display:block}.pip-chb{cursor:pointer;background:none;font-family:inherit}
 .pip-card.s-rojo{box-shadow:inset 3px 0 var(--bad)}.pip-card.s-ama{box-shadow:inset 3px 0 var(--warn)}
 .pip-ct{font-weight:600;line-height:1.35}
 .pip-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.pip-chip{font-size:11px;font-weight:600;padding:1px 7px;border-radius:10px;border:1px solid var(--bd);color:var(--txt2)}
@@ -527,3 +530,25 @@ const PIP_CSS = `
 @media(max-width:900px){.pip-fb{grid-template-columns:1fr}.pip-tab{grid-template-columns:repeat(4,260px)}.pip-var{grid-template-columns:1fr 1fr}.pip-fhr{flex-wrap:wrap}input.pip-in{width:100%}}
 `;
 try { if (typeof document !== 'undefined' && document.head) document.head.insertAdjacentHTML('beforeend', '<style id="pipCss">' + PIP_CSS + '</style>'); } catch (_) {}
+
+/* ══ Propuesta 2 (5-dic, Pablo): los creativos subidos directo a Biblioteca también se ven en ✅ Aprobado (una sola vista).
+   Entran los «Por usar» y los usados de los últimos 30 días que no salieron del Pipeline. Clic = verlos; 🔁 = hacer variante. ══ */
+function _pipBiblioteca(Z, V){
+  const lig = new Set(); Z.forEach(z => { if (z.creativo_id) lig.add(+z.creativo_id); _pipVars(z).forEach(v => { if (v.creativo_id) lig.add(+v.creativo_id); }); });
+  const lim = Date.now() - 30 * 864e5, q = _pipNorm(PIP.q).trim();
+  return ((typeof MKCR !== 'undefined' && MKCR.filas) || []).filter(f => f.estado !== 'archivado' && !lig.has(+f.id) && !(f.campos || {}).pieza && (f.estado === 'nuevo' || Date.parse(f.creado) >= lim)
+    && (!PIP.form || _pipBibFormato(f) === PIP.form) && (!q || _pipNorm(f.nombre).indexOf(q) >= 0)).sort((a, b) => Date.parse(b.creado) - Date.parse(a.creado));
+}
+const _pipBibFormato = f => ({ video: 'Video', animacion: 'Video', carrusel: 'Carrusel', estatico: 'Estático' })[f.tipo] || 'Estático';
+function _pipBibSub(f){ const cod = (f.campos || {}).cod, r = cod ? _pipResVar(cod) : null; return f.estado === 'usado' || +f.usos > 0 || (r && r.n) ? 'Al aire' : 'Por usar'; }
+function _pipBibTarjeta(f){
+  const c = f.campos || {}, p = [c.prod, c.hook && c.hook !== 'NA' ? c.hook : '', c.ang, c.form].filter(Boolean).join(' / ') || f.nombre, r = c.cod ? _pipResVar(c.cod) : null, aire = _pipBibSub(f) === 'Al aire';
+  return '<div class="pip-card bib" onclick="if(typeof mkcrVer===\'function\')mkcrVer(' + f.id + ')" title="' + _plA(f.nombre) + '">'
+    + (f.miniatura ? '<img class="pip-mini" src="' + _plA(f.miniatura) + '" alt="" loading="lazy">' : '')
+    + '<div class="pip-ct">' + (aire ? '🚀 ' : '') + esc(p) + '</div><div class="pip-chips"><span class="pip-chip">' + esc(c.cod || '—') + '</span><span class="pip-chip">' + esc(_pipBibFormato(f)) + '</span><span class="pip-chip">📚 Biblioteca</span>'
+    + '<button class="pip-chip pip-chb" onclick="event.stopPropagation();pipBibVariante(' + f.id + ')" title="Hacer variante de este creativo">🔁 Variante</button></div>'
+    + (r && r.n ? '<div class="pip-res">' + (r.acc === 'ESCALAR' ? '🏆 ' : '') + '<b class="' + (r.ven > 0 ? 'ok' : '') + '">' + r.ven + ' venta' + (r.ven === 1 ? '' : 's') + '</b>' + (r.roas != null ? ' · ROAS ' + r.roas.toFixed(1) : '') + ' · S/ ' + Math.round(r.gasto) + (r.acc ? ' · ' + esc(r.acc) : '') + '</div>' : '') + '</div>';
+}
+function _pipBibE(f){ const c = f.campos || {}, fmt = _pipBibFormato(f);
+  return { id: null, z: { tipo: fmt === 'Video' ? 'video' : 'estatico' }, campos: { prod: c.prod || '', hook: c.hook || '', ang: c.ang || '', form: c.form || '', tc: c.tc || '', cta: c.cta || '', tal: c.tal || '', canal: c.canal || 'wa', formato: fmt }, var: [{ cod: c.cod || '', t: '', txt: '', vis: '', ref: f.url || '', esc: [] }] }; }
+function pipBibVariante(id){ const f = ((typeof MKCR !== 'undefined' && MKCR.filas) || []).find(x => +x.id === +id); if (!f) return; PIP._bib = f; pipVariantePedir(); }
