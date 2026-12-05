@@ -113,6 +113,7 @@ function pipPintar(){
   if (PIP.msg || MKPL.msg) h += '<div class="pip-msg">' + (PIP.msg || MKPL.msg) + ' <button class="pip-x" onclick="PIP.msg=\'\';MKPL.msg=\'\';pipPintar()" title="Cerrar">✕</button></div>';
   if (MKPL.err) h += '<div class="pip-msg"><span class="mal">⚠️ ' + esc(MKPL.err) + '</span></div>';
   if (PIP.vista !== 'sesiones') h += _pipVariedadHtml(Z);
+  if (PIP.vista !== 'sesiones') { try { h += _pipSugHtml(Z); } catch (_) {} }   /* Fase 5: conceptos sugeridos solos */
   h += '<div id="pipCuerpo">' + (PIP.vista === 'filas' ? _pipFilas(V) : PIP.vista === 'tarjetas' ? _pipTablero(V) : '') + '</div></div>';
   el.innerHTML = h;
   if (PIP.vista === 'sesiones'){ MKPL._viejo = true; MKPL._dest = 'pipCuerpo'; try { plPintar(); } finally { MKPL._viejo = false; MKPL._dest = null; } }
@@ -362,6 +363,7 @@ const PIP_CSS = `
 .pip-acc{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}.pip-arch{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.pip-arch img,.pip-arch video{height:180px;max-width:100%;border-radius:8px;border:1px solid var(--bd);background:var(--bg)}
 .pip-file{display:inline-flex;align-items:center}.pip-ia{font-size:12px;color:var(--txt2)}.pip-ia.no{color:var(--bad)}.pip-ia.si{color:var(--ok)}.pip-iab{background:var(--card);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px}
 .pip-rt{margin-bottom:8px;border:1px solid var(--bd);border-radius:8px}
+.pip-sug{background:var(--panel);border:1px solid var(--bd);border-radius:12px;padding:10px 14px;font-size:13px}.pip-sug summary{cursor:pointer;font-weight:600}.pip-sgl{display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--bd)}.pip-sgl:first-of-type{border-top:none}.pip-sgl span{flex:1}
 .pip-up{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .pip-coms{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}.pip-com{background:var(--card);border-radius:8px;padding:6px 9px}
 .pip-cnew{display:flex;gap:6px;align-items:flex-end}.pip-cnew .pip-ta{margin-top:0}
@@ -504,3 +506,33 @@ async function pipHacerVariante(){
     PIP.msg = '<span class="bien">✓ Variante #' + id + ' creada en 💡 Concepto (cambia ' + esc(D.nom) + ').</span>'; await plCargar(); pipPintar(); pipFicha(id);
   } catch (e) { const r2 = document.getElementById('pipFRes'); if (r2) r2.innerHTML = '<span class="mal">' + esc(e.message) + '</span>'; }
 }
+
+/* ══ FASE 5 (5-dic, Pablo): conceptos sugeridos solos — creativos cansados, fechas comerciales y prendas que venden sin anuncio ══
+   No se crean solos en el tablero (para no llenarlo): salen como sugerencia y se crean con un clic. Descartar = no vuelve a salir. */
+function _pipDescartes(){ try { return JSON.parse(localStorage.getItem('pip_sug_no') || '[]'); } catch (_) { return []; } }
+function _pipSugerencias(Z){
+  const vivos = Z.filter(z => ['guion', 'aprobado', 'produccion', 'revision', 'cambios'].indexOf(_pipCol(z)) >= 0), ya = new Set(vivos.map(z => (z.campos || {}).sug).filter(Boolean)), no = new Set(_pipDescartes());
+  const hoy = _plHoy(), iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), L = [];
+  try { const edic = typeof _plp === 'function' ? (_plp('cr_edic_despues') || 3) : 3;
+    (typeof _plFatigaLista === 'function' ? _plFatigaLista() : []).forEach(g => L.push({ k: 'fatiga:' + g.prod, ic: '🔁', txt: 'Renovar <b>' + esc(g.prod) + '</b> · ' + g.ads.length + ' anuncio' + (g.ads.length > 1 ? 's' : '') + ' que venden se están cansando',
+      c: { prod: g.prod, mix: 'variante', prioridad: 'Alta', titulo: 'Renovar ' + g.prod, entrega: iso(new Date(hoy.getTime() + (edic + 2) * 864e5)) } })); } catch (_) {}
+  try { const h = iso(hoy), lim = iso(new Date(hoy.getTime() + 21 * 864e5));
+    (Array.isArray(typeof ESC_EV !== 'undefined' ? ESC_EV : null) ? ESC_EV : []).filter(e => e.desde >= h && e.desde <= lim).forEach(e => { const d = new Date(e.desde + 'T00:00:00'); d.setDate(d.getDate() - 3);
+      L.push({ k: 'evento:' + e.nombre + ':' + e.desde, ic: '📅', txt: '<b>' + esc(e.nombre) + '</b> empieza el ' + _plF(new Date(e.desde + 'T00:00:00')) + ': prepara su creativo', c: { prod: '', mix: 'nuevo', prioridad: 'Alta', titulo: e.nombre, evento: e.nombre, entrega: iso(d < hoy ? hoy : d) } }); }); } catch (_) {}
+  try { (typeof _escSinPautaLista === 'function' ? _escSinPautaLista() : []).slice(0, 4).forEach(x => L.push({ k: 'sinpauta:' + x.k, ic: '🚀', txt: '<b>' + esc(x.nombre) + '</b> se vende sin anuncio: lánzalo en Meta',
+      c: { prod: x.nombre, mix: 'nuevo', prioridad: 'Media', titulo: 'Lanzar ' + x.nombre + ' en anuncios' } })); } catch (_) {}
+  return L.filter(x => !ya.has(x.k) && !no.has(x.k));
+}
+function _pipSugHtml(Z){
+  const L = _pipSugerencias(Z); PIP._sug = L; if (!L.length) return '';
+  return '<details class="pip-sug"' + (PIP.sugAbierta === false ? '' : ' open') + ' ontoggle="PIP.sugAbierta=this.open"><summary>💡 Sugerencias · ' + L.length + '</summary>'
+    + L.map((x, i) => '<div class="pip-sgl">' + x.ic + ' <span>' + x.txt + '</span><button class="pip-b ok" onclick="pipSugCrear(' + i + ')">➕ Concepto</button><button class="pip-b" onclick="pipSugNo(' + i + ')">Descartar</button></div>').join('') + '</details>';
+}
+async function pipSugCrear(i){
+  const x = (PIP._sug || [])[i]; if (!x) return;
+  if (!x.c.prod){ pipFicha(null); Object.assign(PIP.ed.campos, x.c, { sug: x.k }); PIP.edHuella = ''; _pipFichaPintar(); const r = document.getElementById('pipFRes'); if (r) r.innerHTML = '<span class="esp">Elige la prenda y guarda.</span>'; return; }
+  try { const r = await _plRpc('mk_pieza_guardar', { p_id: null, p_sesion: null, p_tipo: 'estatico', p_campos: Object.assign({ formato: 'Estático', canal: 'wa', estratega: 'Paola', disenador: 'Heily' }, x.c, { sug: x.k }), p_guion: { v: 2, var: [{ t: '', txt: '', vis: '', ref: '', esc: [] }] }, p_foto: null, p_origen: 'sugerencia' });
+    PIP.msg = '<span class="bien">✓ Concepto #' + ((r.fila || {}).id) + ' creado: ' + esc(x.c.titulo) + '.</span>'; await plCargar(); pipPintar(); pipFicha((r.fila || {}).id);
+  } catch (e) { PIP.msg = '<span class="mal">' + esc(e.message) + '</span>'; pipPintar(); }
+}
+function pipSugNo(i){ const x = (PIP._sug || [])[i]; if (!x) return; const L = _pipDescartes(); L.push(x.k); try { localStorage.setItem('pip_sug_no', JSON.stringify(L.slice(-200))); } catch (_) {} pipPintar(); }
