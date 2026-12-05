@@ -383,7 +383,7 @@ async function pipCritico(solo){
     const datos = { formato: c.formato, variante: 'V' + (vi + 1), prenda: c.prod, angulo: c.ang, hook: c.hook, concepto_creativo: c.form, trafico: c.tc, cta: c.cta, canal: c.canal === 'web' ? 'Página web' : 'WhatsApp',
       titulo: v.t, textos_adicionales: v.txt, elementos_visuales: v.vis, guion: (v.esc || []).map(e => [e.s, e.toma, e.txt, e.voz].filter(Boolean).join(' · ')), es_video: _pipEsVideo() };
     const tok = _mkSbTok(); if (!tok) throw new Error('tu sesión del ERP venció: recarga la página');
-    const r = await fetch(MK_SB_URL + '/functions/v1/disenos-ia', { method: 'POST', headers: { apikey: MK_SB_ANON, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ modo: 'pipeline', imagenes, datos, preguntas: PIP_CHK }) });
+    const r = await fetch(MK_SB_URL + '/functions/v1/disenos-ia', { method: 'POST', headers: { apikey: MK_SB_ANON, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ modo: 'pipeline', imagenes, datos, preguntas: PIP_CHK }, _pipAprendido())) });
     const j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) throw new Error(j.error || ('la IA respondió ' + r.status));
     const z = (MKPL.pz || []).find(x => +x.id === +E.id) || {}, K = JSON.parse(JSON.stringify(z.chk || {})); K.ia = Object.assign({}, K.ia, { ['v' + vi]: Object.assign({}, j.critica, { at: new Date().toISOString(), usd: j.usd }) });
     const g = await _plRpc('mk_pieza_chk', { p_id: E.id, p_chk: { d: K.d || [], e: K.e || [], ia: K.ia } }); z.chk = (g.fila || {}).chk || K;
@@ -561,3 +561,15 @@ function _pipBibTarjeta(f){
 function _pipBibE(f){ const c = f.campos || {}, fmt = _pipBibFormato(f);
   return { id: null, z: { tipo: fmt === 'Video' ? 'video' : 'estatico' }, campos: { prod: c.prod || '', hook: c.hook || '', ang: c.ang || '', form: c.form || '', tc: c.tc || '', cta: c.cta || '', tal: c.tal || '', canal: c.canal || 'wa', formato: fmt }, var: [{ cod: c.cod || '', t: '', txt: '', vis: '', ref: f.url || '', esc: [] }] }; }
 function pipBibVariante(id){ const f = ((typeof MKCR !== 'undefined' && MKCR.filas) || []).find(x => +x.id === +id); if (!f) return; PIP._bib = f; pipVariantePedir(); }
+
+/* ══ Fila 7 (5-dic, Pablo): el crítico IA aprende de tus anuncios reales. Ganadores = el motor dice ESCALAR, o ROAS ≥ 3 con 5+ ventas
+   (regla de ganadora de Pablo del 21-nov); no vendió = gastó S/ 60+ sin ventas (criterio propio). Hasta 8 y 4. ══ */
+function _pipAprendido(){
+  const F = ((typeof MK !== 'undefined' && MK && MK.filas) || []).filter(r => !r._grupo), H = typeof MKH !== 'undefined' && MKH ? MKH : {}, vistos = new Set();
+  const L = F.map(r => { const h = H[String(r.ad_id)] || {}, g = +h.gasto_vida || 0, i = +h.ing_vida || 0, nom = String(r.anuncio || '').replace(/^[^|]*\|\s*/, '').trim();
+    return { nombre: nom, roas: g ? Math.round(i / g * 10) / 10 : 0, ventas: +h.ventas_vida || 0, gasto: Math.round(g), acc: (r._au && r._au.a) || '' }; })
+    .filter(x => x.nombre && !vistos.has(x.nombre) && vistos.add(x.nombre));
+  const gan = L.filter(x => x.acc === 'ESCALAR' || (x.roas >= 3 && x.ventas >= 5)).sort((a, b) => (b.acc === 'ESCALAR') - (a.acc === 'ESCALAR') || b.roas - a.roas).slice(0, 8);
+  const no = L.filter(x => x.gasto >= 60 && !x.ventas).sort((a, b) => b.gasto - a.gasto).slice(0, 4);
+  return { aprendido: gan.map(x => ({ nombre: x.nombre, roas: x.roas, ventas: x.ventas })), no_vendio: no.map(x => ({ nombre: x.nombre, gasto: x.gasto })) };
+}
