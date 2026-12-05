@@ -14882,7 +14882,7 @@ function onDashPeriodoGlobal(mk){
   try { _dashAsesorasCargar(mk); } catch(e){}
   const el = document.getElementById('dash-macro'); if (el) el.innerHTML = renderMacroBand(mk);
   _dashHeroMes = mk; try { renderHeroDiario(); } catch(e){}
-  try { if (window._dvArea === 'ventas') _dvCargar(); } catch(e){}   /* DASH_VENTAS_MATRIZ_4DIC */
+  try { if (window._dvArea === 'ventas') _dvCargar(); else if (window._dvArea && window._dvArea !== 'gral') _daCargar(window._dvArea); } catch(e){}   /* DASH_VENTAS_MATRIZ_4DIC · DASH_AREAS_4DIC */
 }
 // Selector principal: aplica el período a TODO el dashboard (macro + héroe + todas las tarjetas).
 // Las tarjetas conservan su selector individual para ajustar una sola.
@@ -14904,9 +14904,9 @@ window._dashArea = function(k){
   const cab = document.getElementById('dash-area-ventas'); if (!cab) return;
   document.querySelectorAll('#dash-areas .btn').forEach(b => { const on = b.dataset.area === k; b.style.background = on ? 'var(--ac2)' : ''; b.style.color = on ? '#fff' : ''; b.style.borderColor = on ? 'var(--ac2)' : ''; });
   let el = cab.nextElementSibling;
-  while (el) { if (k === 'ventas') { if (el.dataset.dvOcul == null) el.dataset.dvOcul = el.style.display || ''; el.style.display = 'none'; } else if (el.dataset.dvOcul != null) { el.style.display = el.dataset.dvOcul; delete el.dataset.dvOcul; } el = el.nextElementSibling; }
-  cab.style.display = k === 'ventas' ? '' : 'none';
-  if (k === 'ventas') _dvCargar();
+  while (el) { if (k !== 'gral') { if (el.dataset.dvOcul == null) el.dataset.dvOcul = el.style.display || ''; el.style.display = 'none'; } else if (el.dataset.dvOcul != null) { el.style.display = el.dataset.dvOcul; delete el.dataset.dvOcul; } el = el.nextElementSibling; }
+  cab.style.display = k !== 'gral' ? '' : 'none';
+  if (k === 'ventas') _dvCargar(); else if (k !== 'gral') _daCargar(k);
 };
 window._dvDimIr = function(d){ window._dvDim = d; _dvCargar(); };
 async function _dvCargar(){
@@ -14931,6 +14931,44 @@ async function _dvCargar(){
     + '</tbody></table></div>');
 }
 window._dvCargar = _dvCargar;
+/* DASH_AREAS_4DIC (Pablo) · Dashboard de Marketing y de Logística: indicadores del mes elegido arriba + detalle. Fuente: public.dash_area (la base calcula). */
+async function _daCargar(area){
+  const z = document.getElementById('dash-area-ventas'); if (!z) return;
+  const mk = ((document.getElementById('dash-periodo-global') || {}).value) || _dashMesVigente();
+  const M = x => Math.round(+x || 0).toLocaleString('es-PE'), S = x => 'S/ ' + M(x), P = (a, b) => b ? Math.round((+a || 0) / b * 100) + '%' : '—';
+  const kpi = (t, v, tip) => '<div style="text-align:center;padding:10px 14px;min-width:120px"' + (tip ? ' title="' + tip + '"' : '') + '><div style="font-size:11px;font-weight:500;color:var(--mu);text-transform:uppercase">' + t + '</div><div style="font-size:22px;font-weight:600">' + v + '</div></div>';
+  const tabla = (cab, filas, tot) => '<div class="tt-w" style="margin-top:12px"><table class="tt"><thead><tr>' + cab.map(c => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>' + filas.map(f => '<tr>' + f.map((c, i) => '<td' + (i === 0 ? ' style="font-weight:600"' : '') + '>' + c + '</td>').join('') + '</tr>').join('') + (tot ? '<tr data-fijo class="tt-tot">' + tot.map(c => '<td style="font-weight:600">' + c + '</td>').join('') + '</tr>' : '') + '</tbody></table></div>';
+  const tit = area === 'marketing' ? 'Marketing' : 'Logística';
+  z.innerHTML = '<div class="card" style="margin-bottom:14px"><div class="ui-blo-h"><div class="ct" style="margin:0">' + tit + '</div></div><div id="da-cuerpo"><div class="ld"><div class="sp"></div>Cargando…</div></div></div>';
+  let d;
+  try { if (!(await _egrListo())) throw new Error('Sin conexión con la base'); d = await window._egrRpc('dash_area', { p_mes: mk, p_area: area }); }
+  catch (e) { const c = document.getElementById('da-cuerpo'); if (c) c.innerHTML = '<div class="empty">' + esc(e.message || e) + '</div>'; return; }
+  if (window._dvArea !== area) return;
+  const c = document.getElementById('da-cuerpo'); if (!c) return;
+  const fila = '<div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin:6px 0 4px">';
+  if (area === 'marketing') {
+    const inv = +d.inversion || 0, pauta = ((d.inv_det || []).find(x => x.k === 'Pauta') || {}).m || 0, mc = (+d.margen_bruto || 0) - inv, CAN = d.canales || [];
+    c.innerHTML = fila + kpi('Inversión', S(inv), 'Egresos del mes: pauta, personal de marketing y contenido')
+      + kpi('CAC', d.nuevas ? S(inv / d.nuevas) : '—', 'Inversión ÷ ' + M(d.nuevas) + ' clientas nuevas (todos los canales)')
+      + kpi('CAC pauta', d.nuevas_pauta ? S(pauta / d.nuevas_pauta) : '—', 'Pauta ÷ ' + M(d.nuevas_pauta) + ' clientas nuevas de WhatsApp y Web')
+      + kpi('Margen de contribución', S(mc), 'Margen bruto de lo vendido − inversión de marketing · ' + P(mc, d.ventas) + ' de las ventas')
+      + kpi('MER <span style="font-size:11px;font-weight:600;color:var(--am)">en evaluación</span>', inv ? (Math.round((+d.cobrado || 0) / inv * 10) / 10) + 'x' : '—', 'Cobrado del mes ÷ inversión de marketing') + '</div>'
+      + tabla(['Inversión', 'Monto', '%'], (d.inv_det || []).map(x => [esc(x.k), M(x.m), P(x.m, inv)]), ['Total', M(inv), '100%'])
+      + tabla(['Canal', 'Ventas', 'Clientas nuevas', 'Margen bruto', '% Margen'], CAN.map(x => [esc(x.k), M(x.v), M(x.nuevas), M(x.mg), P(x.mg, x.v)]),
+          ['Total', M(d.ventas), M(d.nuevas), M(d.margen_bruto), P(d.margen_bruto, d.ventas)]);
+  } else {
+    const CO = d.couriers || [], n = +d.envios || 0;
+    c.innerHTML = fila + kpi('Envíos', M(n), 'Pedidos despachados en el mes')
+      + kpi('Pago → envío', d.dias_envio == null ? '—' : M(d.dias_envio) + ' días', 'Mediana de días entre el primer pago y el despacho')
+      + kpi('A tiempo', d.a_tiempo == null ? '—' : Math.round(d.a_tiempo) + '%', 'Despachados hasta 2 días después del pago')
+      + kpi('Pago → entrega', '—', 'En revisión: la fecha de entrega que trae el courier aún no es confiable (' + M(d.entregados) + ' entregas con seguimiento)')
+      + kpi('Cambios', P(d.cambios, n), M(d.cambios) + ' pedidos con cambio registrado en el mes')
+      + kpi('Devoluciones', P(d.devoluciones, n), M(d.devoluciones) + ' devoluciones registradas en el mes')
+      + kpi('Errores propios', M(d.cambios_error), 'Cambios por error del operador o prenda defectuosa · costo asumido registrado: ' + S(d.costo_errores)) + '</div>'
+      + tabla(['Courier', 'Envíos', '%', 'Pago → envío (días)', 'A tiempo'], CO.map(x => [esc(x.k), M(x.n), P(x.n, n), x.d == null ? '—' : M(x.d), x.a == null ? '—' : Math.round(x.a) + '%']), ['Total', M(n), '100%', d.dias_envio == null ? '—' : M(d.dias_envio), d.a_tiempo == null ? '—' : Math.round(d.a_tiempo) + '%']);
+  }
+}
+window._daCargar = _daCargar;
 function renderDash(r) {
   const c30 = r.cambios30 || {count:0, prendas:0, pct:0};
   const meses = Object.keys(r.semana||{});
@@ -14945,7 +14983,7 @@ function renderDash(r) {
     + '<span style="display:flex;align-items:center;gap:8px"><span class="ui-nota">Período</span>'
     +   '<select id="dash-periodo-global" onchange="onDashSelectorPrincipal(this.value)" style="'+_selSt+'">'+_gopts+'</select></span>'   /* 26-oct (Pablo) · un solo selector para todo el Dashboard */
     + '<span id="dash-areas" style="display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;width:max-content">'   /* DASH_VENTAS_MATRIZ_4DIC (Pablo) · un dashboard por área; mismo ancho */
-    +   [['gral','General'],['ventas','Ventas']].map(a => '<button class="btn" data-area="' + a[0] + '" onclick="_dashArea(\'' + a[0] + '\')" style="text-align:center;white-space:nowrap">' + a[1] + '</button>').join('')
+    +   [['gral','General'],['ventas','Ventas'],['marketing','Marketing'],['logistica','Logística']].map(a => '<button class="btn" data-area="' + a[0] + '" onclick="_dashArea(\'' + a[0] + '\')" style="text-align:center;white-space:nowrap">' + a[1] + '</button>').join('')
     + '</span></div><div id="dash-area-ventas" style="display:none"></div>';
   setTimeout(function(){ try { _dashArea(window._dvArea || 'gral'); } catch(e){} }, 0);
   h += '<div id="dash-macro">'+renderMacroBand(_mk0)+'</div>';

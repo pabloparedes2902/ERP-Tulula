@@ -205,7 +205,7 @@ function _pipFichaPintar(){
   let h = '<div class="mkmodal-in pip-f"><button type="button" class="mkx" onclick="pipCerrar()" title="Cerrar">&#10005;</button>'
     + '<div class="pip-fcod">' + (E.id ? 'Concepto #' + E.id : 'Nuevo concepto') + '</div>'
     + '<input class="pip-ftit" placeholder="[ Nombre del creativo ]" value="' + _plA(c.titulo || '') + '" oninput="pipC(\'titulo\',this.value)">'
-    + (z && z.coment && E.paso === 'cambios' ? '<div class="pip-dev">↩️ Cambios pedidos: ' + esc(z.coment) + '</div>' : '')
+    + (z && z.coment && E.paso === 'cambios' ? '<div class="pip-dev">↩️ Cambios pedidos: ' + esc(z.coment) + '</div>' : '') + _pipAccionesHtml()
     + '<div class="pip-props">'
     + '<div class="pip-pl">Concepto #</div><div class="pip-ro">' + (E.id ? '#' + E.id : 'se asigna al guardar') + '</div>'
     + '<div class="pip-pl">Estado</div><div>' + (E.paso === 'aire' ? '<span class="pip-ro">🚀 Al aire (lo marca el sistema)</span>' : '<select class="pip-pv" onchange="pipEstado(this)">' + cols.map(x => '<option value="' + x[0] + '"' + (E.paso === x[0] ? ' selected' : '') + '>' + x[1] + ' ' + x[2] + '</option>').join('') + '</select>') + '</div>'
@@ -235,18 +235,15 @@ function _pipFichaPintar(){
         + '<td><button class="pip-x" title="Quitar escena" onclick="pipEscQuitar(' + j + ')">✕</button></td></tr>').join('')
       + '</tbody></table><button class="pip-b" onclick="pipEscAgregar()">＋ Escena</button>';
   }
-  if (E.id){
-    h += '<div class="pip-up">' + (v.creativo_id ? '<span class="pip-ok">✓ Subido a Biblioteca' + (v.cod ? ' como <b>' + esc(v.cod) + '</b>' : '') + '</span> <button class="pip-b" onclick="mkcrUsar(' + v.creativo_id + ')">🚀 Anuncio</button>'
-      : (!vid ? '<button class="pip-b" onclick="pipDisenar()">🎨 Diseñar</button>' : '') + '<button class="pip-b ok" onclick="pipSubir(' + i + ')">⬆️ Subir V' + (i + 1) + '</button><span class="pip-m">sube el archivo final a Biblioteca › Por usar</span>') + '</div>';
-  }
+  h += _pipArchivoHtml(v, i);   /* Fase 3: el archivo final vive en la ficha; al aprobar pasa solo a Biblioteca */
   /* comentarios */
   const C = (z && z.coms) || [];
   h += '<div class="pip-sec">⏳ Comentarios de edición</div>'
     + (C.length ? '<div class="pip-coms">' + C.map(x => '<div class="pip-com"><b>' + esc(_pipNom(x.por)) + '</b> <span class="pip-m">· ' + _plF(new Date(x.at)) + (x.paso ? ' · ' + esc((PIP_COLS.find(p => p[0] === x.paso) || [])[2] || x.paso) : '') + '</span><div>' + esc(x.t) + '</div></div>').join('') + '</div>' : '')
     + (E.id ? '<div class="pip-cnew"><textarea id="pipComT" class="pip-ta" rows="2" placeholder="Comentario, pedido o actualización. Menciona con @Paola o @Heily a quien debe revisarlo."></textarea><button class="pip-b" onclick="pipComentar()">Enviar</button></div>' : '<div class="pip-m">Guarda el concepto para comentar.</div>');
   /* checklist (copiado tal cual; por ahora no bloquea la aprobación) */
-  const K = (z && z.chk) || {}, lista = (k, tit) => '<div class="pip-chk"><b>' + tit + '</b>' + PIP_CHK[k].map((t, j) => '<label><input type="checkbox"' + ((K[k] || [])[j] ? ' checked' : '') + (E.id ? '' : ' disabled') + ' onchange="pipChk(\'' + k + '\',' + j + ',this.checked)"> ' + esc(t) + '</label>').join('') + '</div>';
-  h += '<div class="pip-sec">👀 Checklist</div><div class="pip-chks">' + lista('d', 'Checklist Diseñador') + lista('e', 'Checklist Estratega') + '</div>';
+  const K = (z && z.chk) || {}, lista = (k, tit) => '<div class="pip-chk"><b>' + tit + '</b>' + PIP_CHK[k].map((t, j) => '<label><input type="checkbox"' + ((K[k] || [])[j] ? ' checked' : '') + (E.id ? '' : ' disabled') + ' onchange="pipChk(\'' + k + '\',' + j + ',this.checked)"> <span>' + esc(t) + _pipIaItem(K, k, j) + '</span></label>').join('') + '</div>';
+  h += '<div class="pip-sec">👀 Checklist</div>' + _pipIaResumen(K) + '<div class="pip-chks">' + lista('d', 'Checklist Diseñador') + lista('e', 'Checklist Estratega') + '</div>';
   h += '<div id="pipFRes" class="pip-msg"></div><div class="pip-fbot">' + (E.id ? '<button class="pip-b" onclick="pipArchivar()">🗑️ Archivar</button>' : '') + '<span class="pip-sp"></span>'
     + (PIP.cerrar ? '<span class="pip-m">Hay cambios sin guardar</span><button class="pip-b" onclick="PIP.cerrar=false;pipCerrar(1)">Cerrar sin guardar</button>' : '<button class="pip-b" onclick="pipCerrar()">Cerrar</button>')
     + '<button class="pip-b ok" onclick="pipGuardar()">Guardar</button></div></div>';
@@ -276,20 +273,20 @@ function pipCerrar(forzar){
 }
 function _pipGuion(){
   const V = PIP.ed.var.map(v => { const o = { t: v.t || '', txt: v.txt || '', vis: v.vis || '', ref: v.ref || '', esc: (v.esc || []).filter(e => Object.values(e).some(x => String(x || '').trim())) };
-    if (v.creativo_id) o.creativo_id = v.creativo_id; if (v.cod) o.cod = v.cod; return o; });
+    ['creativo_id', 'cod', 'arch', 'mini', 'dur', 'tipo'].forEach(k => { if (v[k] != null) o[k] = v[k]; }); return o; });   /* Fase 3: el archivo final viaja con la variante */
   const a = V[0] || {}, E0 = a.esc || [];
   return { v: 2, var: V, t: a.t, x: a.txt, a: E0.length ? (E0[0].voz || E0[0].toma || E0[0].txt) : '', m: E0[1] ? (E0[1].toma || E0[1].voz) : '', c: E0.length > 1 ? (E0[E0.length - 1].voz || E0[E0.length - 1].toma) : '' };
 }
-async function pipGuardar(){
-  const E = PIP.ed, res = document.getElementById('pipFRes'); if (!E) return;
+async function pipGuardar(silencio){
+  const E = PIP.ed, res = document.getElementById('pipFRes'), vi = PIP.vi; if (!E) return;
   if (!String(E.campos.prod || '').trim()){ if (res) res.innerHTML = '<span class="mal">Falta la prenda.</span>'; return; }
   const campos = Object.assign({}, E.campos); if (!_pipEsVideo()) campos.hook = 'NA';
   try { if (res) res.innerHTML = '<span class="esp">Guardando…</span>';
     const r = await _plRpc('mk_pieza_guardar', { p_id: E.id || null, p_sesion: E.sesion_id || null, p_tipo: _pipEsVideo() ? 'video' : 'estatico', p_campos: campos, p_guion: _pipGuion(), p_foto: (E.var[0] || {}).ref || null, p_origen: (E.z && E.z.origen) || 'pipeline' });
     const id = (r.fila || {}).id || E.id;
     if (E.paso !== E.pasoIni && E.paso !== 'aire') await _plRpc('mk_pieza_paso', { p_id: id, p_paso: E.paso, p_coment: null });
-    PIP.msg = '<span class="bien">✓ Guardado #' + id + '.</span>'; await plCargar(); pipPintar(); pipFicha(id);
-  } catch (e) { if (res) res.innerHTML = '<span class="mal">' + esc(e.message) + '</span>'; }
+    if (!silencio) PIP.msg = '<span class="bien">✓ Guardado #' + id + '.</span>'; await plCargar(); pipPintar(); pipFicha(id); PIP.vi = Math.min(vi, PIP.ed.var.length - 1); _pipFichaPintar(); return id;
+  } catch (e) { if (res) res.innerHTML = '<span class="mal">' + esc(e.message) + '</span>'; if (silencio) throw e; }
 }
 async function pipArchivar(){ const id = PIP.ed && PIP.ed.id; if (!id) return; pipCerrar(1); await plPaso(id, 'archivada'); }
 async function pipComentar(){
@@ -361,6 +358,8 @@ const PIP_CSS = `
 .pip-esc{width:100%;border-collapse:collapse;margin-bottom:6px}.pip-esc th{font-size:11px;font-weight:500;color:var(--txt2);text-transform:uppercase;text-align:left;padding:4px}
 .pip-esc td{padding:3px;vertical-align:top}.pip-esc textarea{width:100%;box-sizing:border-box;background:var(--bg);border:1.5px solid var(--bd);color:var(--txt);border-radius:6px;padding:4px 6px;font-size:12px;font-family:inherit;resize:vertical}
 .pip-esc td:first-child{width:80px}
+.pip-acc{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}.pip-arch{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.pip-arch img,.pip-arch video{height:180px;max-width:100%;border-radius:8px;border:1px solid var(--bd);background:var(--bg)}
+.pip-file{display:inline-flex;align-items:center}.pip-ia{font-size:12px;color:var(--txt2)}.pip-ia.no{color:var(--bad)}.pip-ia.si{color:var(--ok)}.pip-iab{background:var(--card);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px}
 .pip-up{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .pip-coms{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}.pip-com{background:var(--card);border-radius:8px;padding:6px 9px}
 .pip-cnew{display:flex;gap:6px;align-items:flex-end}.pip-cnew .pip-ta{margin-top:0}
@@ -369,3 +368,88 @@ const PIP_CSS = `
 @media(max-width:760px){.pip-var{grid-template-columns:1fr 1fr}.pip-props{grid-template-columns:110px 1fr}.pip-chks{grid-template-columns:1fr}input.pip-in{width:100%}}
 `;
 try { if (typeof document !== 'undefined' && document.head) document.head.insertAdjacentHTML('beforeend', '<style id="pipCss">' + PIP_CSS + '</style>'); } catch (_) {}
+
+/* ══ FASE 3 (4-dic, Pablo): archivo final en la ficha → revisión → Paola aprueba → cada variante entra sola a Biblioteca (V1, V2…) ══ */
+function _pipArchivoHtml(v, i){
+  const E = PIP.ed; if (!E.id) return '<div class="pip-m" style="margin-top:8px">Guarda el concepto para subir el archivo final.</div>';
+  if (v.creativo_id) return '<div class="pip-up"><span class="pip-ok">✓ En Biblioteca como <b>' + esc(v.cod || '') + '</b></span> <button class="pip-b" onclick="mkcrUsar(' + v.creativo_id + ')">🚀 Anuncio</button></div>';
+  const A = v.arch || [];
+  return (A.length ? '<div class="pip-arch">' + A.map(a => /^video/.test(a.mime) ? '<video src="' + _plA(a.url) + '" controls playsinline muted></video>' : '<img src="' + _plA(a.url) + '" alt="">').join('') + '</div>' : '')
+    + '<div class="pip-up"><label class="pip-b ok pip-file">📎 ' + (A.length ? 'Cambiar archivo' : 'Subir archivo final') + ' V' + (i + 1)
+    + '<input type="file" hidden accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime"' + (E.campos.formato === 'Carrusel' ? ' multiple' : '') + ' onchange="pipArchivo(' + i + ',this.files)"></label>'
+    + (!_pipEsVideo() ? '<button class="pip-b" onclick="pipDisenar()">🎨 Diseñar</button>' : '') + '<span id="pipUpRes" class="pip-m">' + (E.campos.formato === 'Carrusel' ? 'elige todas las imágenes en orden' : '') + '</span></div>';
+}
+async function pipArchivo(i, files){
+  const E = PIP.ed, res = document.getElementById('pipUpRes'), L = [...(files || [])], T = typeof MKCR_TIPOS !== 'undefined' ? MKCR_TIPOS : {}; if (!L.length || !E || !E.id) return;
+  if (L.some(f => !T[f.type])){ res.innerHTML = '<span class="mal">Formato no admitido (JPG, PNG, WEBP, MP4 o MOV).</span>'; return; }
+  try { const arch = []; let mini = null, dur = null;
+    for (let k = 0; k < L.length; k++){ const f = L[k], ruta = 'creativos/pip-' + E.id + '-v' + (i + 1) + '-' + Date.now().toString(36) + '-' + (k + 1) + '.' + T[f.type][0];
+      const url = await _mkcrSubirDirecto(ruta, f, f.type, p => { res.textContent = 'Subiendo ' + (k + 1) + ' de ' + L.length + '… ' + p + '%'; });
+      arch.push({ url, ruta, mime: f.type, bytes: f.size });
+      if (/^video/.test(f.type)){ res.textContent = 'Armando la miniatura…'; const m = await _mkcrMiniatura(f); if (m){ dur = m.dur; try { mini = await _mkcrSubirDirecto(ruta + '.jpg', m.blob, 'image/jpeg'); } catch (_) {} } } }
+    const v = E.var[i]; v.arch = arch; v.mini = mini || arch[0].url; v.dur = dur; v.tipo = /^video/.test(arch[0].mime) ? 'video' : arch.length > 1 ? 'carrusel' : 'estatico';
+    res.textContent = 'Guardando…'; await pipGuardar(true);
+  } catch (e) { const r = document.getElementById('pipUpRes'); if (r) r.innerHTML = '<span class="mal">' + esc(e.message) + '</span>'; }
+}
+function _pipAccionesHtml(){
+  const E = PIP.ed; if (!E.id) return ''; const p = E.pasoIni, yo = _plYoAprueba(), listo = E.var.every(v => v.creativo_id || (v.arch || []).length), B = [];
+  if (p === 'guion') B.push(yo ? ['✅ Aprobar concepto', "pipPasar('aprobado')", 'ok'] : ['⏳ Esperando que Paola apruebe', '', '']);
+  if (p === 'aprobado') B.push(['🎨 Empezar producción', "pipPasar('produccion')", 'ok']);
+  if (p === 'produccion' || p === 'cambios') B.push(listo ? ['👀 Enviar a revisión', "pipPasar('revision')", 'ok'] : ['👀 Falta subir el archivo de ' + E.var.filter(v => !v.creativo_id && !(v.arch || []).length).map((v, k) => 'V' + (E.var.indexOf(v) + 1)).join(', '), '', '']);
+  if (p === 'revision'){ if (yo){ B.push(['✅ Aprobar y mandar a Biblioteca', 'pipAprobarFinal()', 'ok']); B.push(['🔁 Pedir cambios', "PIP.mov={id:" + E.id + ",col:'cambios'};pipComentPedir()", '']); } else B.push(['⏳ Esperando la revisión de Paola', '', '']); }
+  if (['produccion', 'revision', 'cambios'].indexOf(p) >= 0 && (E.var[PIP.vi] || {}).arch) B.push(['🤖 Crítico IA', 'pipCritico()', '']);
+  return B.length ? '<div class="pip-acc">' + B.map(b => b[1] ? '<button class="pip-b ' + b[2] + '" onclick="' + b[1] + '">' + b[0] + '</button>' : '<span class="pip-m">' + b[0] + '</span>').join('') + '</div>' : '';
+}
+async function pipPasar(paso){
+  const res = document.getElementById('pipFRes');
+  try { const id = await pipGuardar(true); await _plRpc('mk_pieza_paso', { p_id: id, p_paso: paso, p_coment: null }); await plCargar(); pipPintar(); pipFicha(id);
+    if (paso === 'revision') pipCritico(true);   /* al pasar a revisión la IA revisa sola el checklist (~US$0,01) */
+  } catch (e) { const r = document.getElementById('pipFRes') || res; if (r) r.innerHTML = '<span class="mal">' + esc(e.message) + '</span>'; }
+}
+async function pipAprobarFinal(){
+  const E = PIP.ed, c = E.campos, vid = _pipEsVideo(), res = document.getElementById('pipFRes');
+  const req = { prod: 'prenda', ang: 'ángulo', form: 'contexto creativo', tc: 'público', cta: 'CTA', tal: 'modelo' }; if (vid) req.hook = 'hook';
+  const falta = Object.keys(req).filter(k => !String(c[k] || '').trim()).map(k => req[k]);
+  if (falta.length){ res.innerHTML = '<span class="mal">Para armar el nombre del anuncio falta: ' + falta.join(', ') + '.</span>'; return; }
+  if (E.var.some(v => !v.creativo_id && !(v.arch || []).length)){ res.innerHTML = '<span class="mal">Falta el archivo final de alguna variante.</span>'; return; }
+  try { res.innerHTML = '<span class="esp">Mandando a Biblioteca…</span>';
+    const id = await pipGuardar(true), z = (MKPL.pz || []).find(x => +x.id === +id), V = _pipVars(z), hecho = V.find(v => v.cod);
+    const base = hecho ? String(hecho.cod).replace(/-V\d+$/i, '') : _mkcrSigCodigo(), v1 = (V[0] && V[0].cod) || base + '-V1'; let n = 0;
+    for (let i = 0; i < V.length; i++){ const v = V[i]; if (v.creativo_id) continue;
+      const cod = base + '-V' + (i + 1), cc = { cod, prod: c.prod, hook: vid ? c.hook : 'NA', ang: c.ang, form: c.form, tc: c.tc, cta: c.cta, tal: c.tal, canal: c.canal || '', pieza: id, concepto: v1, version_de: i > 0 ? v1 : '' };
+      const nombre = [cod, cc.prod, cc.hook, cc.ang, cc.form, cc.tc, cc.cta, cc.tal].map(x => String(x || '').replace(/\//g, '-')).join(' / '), A = v.arch, car = A.length > 1;
+      const r = await _mklSb('/rest/v1/rpc/mk_creativo_guardar', { method: 'POST', body: JSON.stringify({ p_id: null, p_nombre: nombre, p_campos: cc, p_tipo: v.tipo || (car ? 'carrusel' : /^video/.test(A[0].mime) ? 'video' : 'estatico'),
+        p_url: A[0].url, p_ruta: A[0].ruta, p_mime: car ? 'carrusel' : A[0].mime, p_bytes: A.reduce((s, x) => s + (+x.bytes || 0), 0), p_miniatura: v.mini || A[0].url, p_duracion: v.dur || null, p_archivos: car ? A : null }) });
+      if (!r || !r.ok) throw new Error((r && r.error) || 'no se guardó V' + (i + 1));
+      await _plRpc('mk_pieza_variante', { p_id: id, p_idx: i, p_creativo: r.fila.id, p_cod: cod }); n++; }
+    PIP.msg = '<span class="bien">✓ ' + n + ' creativo' + (n === 1 ? '' : 's') + ' en Biblioteca › Por usar (' + base + '-V1' + (V.length > 1 ? ' a V' + V.length : '') + '). Paola ya puede crear el anuncio.</span>';
+    MKPL.pz = null; await plCargar(); try { if (typeof mkcrCargar === 'function') mkcrCargar(); } catch (_) {} pipPintar(); pipFicha(id);
+  } catch (e) { const r = document.getElementById('pipFRes'); if (r) r.innerHTML = '<span class="mal">' + esc(e.message) + '</span>'; }
+}
+/* 🤖 crítico con IA: responde el checklist pregunta por pregunta (Edge Function disenos-ia, modo pipeline, ~US$0,01) */
+function _pipImg64(url){
+  return new Promise((ok, mal) => { const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => { try { const k = Math.min(1, 1024 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); ok(cv.toDataURL('image/jpeg', 0.82)); } catch (e) { mal(e); } };
+    im.onerror = () => mal(new Error('no pude leer la imagen')); im.src = url; });
+}
+async function pipCritico(solo){
+  const E = PIP.ed; if (!E || !E.id) return; const vi = PIP.vi, v = E.var[vi] || {}, c = E.campos, res = document.getElementById('pipFRes');
+  const urls = (v.arch || []).filter(a => !/^video/.test(a.mime)).map(a => a.url).slice(0, 3); if (!urls.length && v.mini) urls.push(v.mini);
+  if (!urls.length && !solo){ if (res) res.innerHTML = '<span class="mal">Sube el archivo final para que la IA lo revise.</span>'; return; }
+  try { if (res) res.innerHTML = '<span class="esp">🤖 La IA está revisando el checklist…</span>';
+    const imagenes = []; for (const u of urls){ try { imagenes.push(await _pipImg64(u)); } catch (_) {} }
+    const datos = { formato: c.formato, variante: 'V' + (vi + 1), prenda: c.prod, color: c.color, angulo: c.ang, hook: c.hook, contexto: c.form, publico: c.tc, cta: c.cta, canal: c.canal === 'web' ? 'Página web' : 'WhatsApp',
+      titulo: v.t, textos_adicionales: v.txt, elementos_visuales: v.vis, guion: (v.esc || []).map(e => [e.s, e.toma, e.txt, e.voz].filter(Boolean).join(' · ')), es_video: _pipEsVideo() };
+    const tok = _mkSbTok(); if (!tok) throw new Error('tu sesión del ERP venció: recarga la página');
+    const r = await fetch(MK_SB_URL + '/functions/v1/disenos-ia', { method: 'POST', headers: { apikey: MK_SB_ANON, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ modo: 'pipeline', imagenes, datos, preguntas: PIP_CHK }) });
+    const j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) throw new Error(j.error || ('la IA respondió ' + r.status));
+    const z = (MKPL.pz || []).find(x => +x.id === +E.id) || {}, K = JSON.parse(JSON.stringify(z.chk || {})); K.ia = Object.assign({}, K.ia, { ['v' + vi]: Object.assign({}, j.critica, { at: new Date().toISOString(), usd: j.usd }) });
+    const g = await _plRpc('mk_pieza_chk', { p_id: E.id, p_chk: { d: K.d || [], e: K.e || [], ia: K.ia } }); z.chk = (g.fila || {}).chk || K;
+    if (PIP.ed && +PIP.ed.id === +E.id){ PIP.ed.z = z; _pipFichaPintar(); const r2 = document.getElementById('pipFRes'); if (r2) r2.innerHTML = '<span class="bien">🤖 Revisado · nota ' + j.critica.total + '/10 · costo US$' + (j.usd || 0) + '</span>'; }
+  } catch (e) { const r2 = document.getElementById('pipFRes'); if (r2) r2.innerHTML = '<span class="mal">🤖 ' + esc(e.message) + '</span>'; }
+}
+const _pipIa = K => ((K || {}).ia || {})['v' + PIP.vi] || null;
+function _pipIaItem(K, k, j){ const ia = _pipIa(K); if (!ia) return ''; const it = (ia.items || []).find(x => x.lista === k && +x.i === j); if (!it || it.r === 'na') return '';
+  return ' <span class="pip-ia ' + (it.r === 'si' ? 'si' : 'no') + '">🤖 ' + (it.r === 'si' ? '✓' : '✗ ' + esc(it.nota || '')) + '</span>'; }
+function _pipIaResumen(K){ const ia = _pipIa(K); if (!ia) return '';
+  return '<div class="pip-iab">🤖 <b>V' + (PIP.vi + 1) + ' · nota ' + ia.total + '/10</b> · ' + esc(ia.veredicto || '') + (ia.mejoras && ia.mejoras.length ? '<ol style="margin:4px 0 0 18px;padding:0">' + ia.mejoras.map(m => '<li>' + esc(m) + '</li>').join('') + '</ol>' : '') + '</div>'; }
