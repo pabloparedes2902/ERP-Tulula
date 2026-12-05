@@ -160,8 +160,18 @@ async function pipMover(id, etapa){
   else if (etapa === 'produccion'){ if (_pipPasoReal(z) === 'guion' && !yo) return _pipAviso('Primero Paola aprueba el concepto.'); paso = 'produccion'; }
   else if (etapa === 'cambios'){ PIP.mov = { id, col: 'cambios' }; return pipComentPedir(); }
   else if (etapa === 'aprobado'){ if (!yo) return _pipAviso('Solo Paola o Pablo aprueban.'); if (!abierta) pipFicha(id); return pipAprobarFinal(); }
-  try { if (abierta) await pipGuardar(true); await _plRpc('mk_pieza_paso', { p_id: id, p_paso: paso, p_coment: null }); await plCargar(); pipPintar(); if (abierta) pipFicha(id); }
-  catch (e) { _pipAviso(esc(e.message)); }
+  await _pipPasoYa(id, paso, null, abierta);
+}
+/* movimiento instantáneo (5-dic): la tarjeta cambia en pantalla al toque y la base se actualiza por detrás; si la base dice que no, vuelve y avisa */
+function _pipCambio(){ return !!(PIP.ed && JSON.stringify([PIP.ed.campos, PIP.ed.var]) !== PIP.edHuella); }
+function _pipPoner(fila){ if (!fila || !fila.id) return; const L = MKPL.pz || [], i = L.findIndex(x => +x.id === +fila.id); if (i >= 0) L[i] = fila; else L.push(fila); }
+async function _pipPasoYa(id, paso, coment, abierta){
+  const z = (MKPL.pz || []).find(x => +x.id === +id); if (!z) return; const antes = JSON.parse(JSON.stringify(z)), vi = PIP.vi;
+  try { if (abierta && _pipCambio()) await pipGuardar(true); } catch (e) { return; }
+  const z2 = (MKPL.pz || []).find(x => +x.id === +id) || z; z2.paso = paso; if (coment) z2.coment = coment;
+  pipPintar(); if (abierta){ pipFicha(id); PIP.vi = vi; _pipFichaPintar(); }
+  try { const r = await _plRpc('mk_pieza_paso', { p_id: id, p_paso: paso, p_coment: coment || null }); _pipPoner(r.fila); pipPintar(); if (abierta && PIP.ed && +PIP.ed.id === +id){ PIP.ed.z = (MKPL.pz || []).find(x => +x.id === +id); _pipFichaPintar(); } }
+  catch (e) { _pipPoner(antes); pipPintar(); if (abierta){ pipFicha(id); } _pipAviso('No se movió: ' + esc(e.message)); }
 }
 function pipComentPedir(){
   let b = document.getElementById('pipCm'); if (!b){ b = document.createElement('div'); b.id = 'pipCm'; b.className = 'mkmodal'; document.body.appendChild(b); }
@@ -173,17 +183,16 @@ function pipComentPedir(){
 async function pipComentEnviar(){
   const t = String((document.getElementById('pipCmT') || {}).value || '').trim(), m = PIP.mov; if (!t){ const x = document.getElementById('pipCmT'); if (x) x.focus(); return; }
   document.getElementById('pipCm').style.display = 'none'; PIP.mov = null; if (!m) return; const abierta = PIP.ed && +PIP.ed.id === +m.id;
-  try { if (abierta) await pipGuardar(true); await _plRpc('mk_pieza_paso', { p_id: m.id, p_paso: m.col, p_coment: t }); await plCargar(); pipPintar(); if (abierta) pipFicha(m.id); }
-  catch (e) { _pipAviso(esc(e.message)); }
+  await _pipPasoYa(m.id, m.col, t, abierta);
 }
 async function pipPausa(){
   const E = PIP.ed; if (!E || !E.id) return; const z = E.z, ir = _pipPausa(z) ? _pipPasoReal(z) : 'pausa';
-  try { await pipGuardar(true); await _plRpc('mk_pieza_paso', { p_id: E.id, p_paso: ir, p_coment: null }); await plCargar(); pipPintar(); pipFicha(E.id); } catch (e) { _pipAviso(esc(e.message)); }
+  await _pipPasoYa(E.id, ir, null, true);
 }
 async function pipCompletar(){   /* Heily: el archivo final está listo → Paola lo revisa (la IA revisa el checklist sola) */
   const E = PIP.ed; if (!E || !E.id) return; const falta = E.var.map((v, i) => !v.creativo_id && !(v.arch || []).length ? 'V' + (i + 1) : '').filter(Boolean);
   if (falta.length) return _pipAviso('Falta subir el archivo final de ' + falta.join(', ') + '.');
-  try { await pipGuardar(true); await _plRpc('mk_pieza_paso', { p_id: E.id, p_paso: 'revision', p_coment: null }); await plCargar(); pipPintar(); pipFicha(E.id); pipCritico(true); } catch (e) { _pipAviso(esc(e.message)); }
+  await _pipPasoYa(E.id, 'revision', null, true); if (PIP.ed && PIP.ed.z && PIP.ed.z.paso === 'revision') pipCritico(true);
 }
 
 /* ── ficha del concepto (ancho completo; nombre, acción y flujo fijos arriba) ── */
