@@ -14957,15 +14957,17 @@ async function _daCargar(area){
       + tabla(['Canal', 'Ventas', 'Clientas nuevas', 'Margen bruto', '% Margen'], CAN.map(x => [esc(x.k), M(x.v), M(x.nuevas), M(x.mg), P(x.mg, x.v)]),
           ['Total', M(d.ventas), M(d.nuevas), M(d.margen_bruto), P(d.margen_bruto, d.ventas)]);
   } else {
-    const CO = d.couriers || [], n = +d.envios || 0;
+    const CO = d.couriers || [], n = +d.envios || 0, SL = d.sla || [];   /* SLA_ENTREGA_5DIC (Pablo) · a tiempo = pago → llegada en horas hábiles (L-V 8-17, S 8-13) según destino */
     c.innerHTML = fila + kpi('Envíos', M(n), 'Pedidos despachados en el mes')
       + kpi('Pago → envío', d.dias_envio == null ? '—' : M(d.dias_envio) + ' días', 'Mediana de días entre el primer pago y el despacho')
-      + kpi('A tiempo', d.a_tiempo == null ? '—' : Math.round(d.a_tiempo) + '%', 'Despachados hasta 2 días después del pago')
-      + kpi('Pago → entrega', '—', 'En revisión: la fecha de entrega que trae el courier aún no es confiable (' + M(d.entregados) + ' entregas con seguimiento)')
+      + kpi('Pago → llegada', d.horas_llegada == null ? '—' : M(d.horas_llegada) + ' h', 'Mediana de horas hábiles desde el pago hasta que llegó a la agencia, al domicilio o a sus manos · ' + M(d.llegadas) + ' llegadas')
+      + kpi('A tiempo', d.a_tiempo == null ? '—' : Math.round(d.a_tiempo) + '%', 'Llegó dentro de la meta: express 4 h, Lima 48 h, capital de provincia 72 h, fuera de capital 96 h hábiles')
       + kpi('Cambios', P(d.cambios, n), M(d.cambios) + ' pedidos con cambio registrado en el mes')
       + kpi('Devoluciones', P(d.devoluciones, n), M(d.devoluciones) + ' devoluciones registradas en el mes')
-      + kpi('Errores propios', M(d.cambios_error), 'Cambios por error del operador o prenda defectuosa · costo asumido registrado: ' + S(d.costo_errores)) + '</div>'
-      + tabla(['Courier', 'Envíos', '%', 'Pago → envío (días)', 'A tiempo'], CO.map(x => [esc(x.k), M(x.n), P(x.n, n), x.d == null ? '—' : M(x.d), x.a == null ? '—' : Math.round(x.a) + '%']), ['Total', M(n), '100%', d.dias_envio == null ? '—' : M(d.dias_envio), d.a_tiempo == null ? '—' : Math.round(d.a_tiempo) + '%']);
+      + kpi('Errores propios', M(d.cambios_error) + (+d.costo_errores ? ' · ' + S(d.costo_errores) : ''), 'Cambios por error del operador o prenda defectuosa; el monto es el envío que pagó Tulula') + '</div>'
+      + tabla(['Destino', 'Meta', 'Llegadas', 'Horas (mediana)', 'A tiempo'], SL.map(x => [esc(x.k), x.meta + ' h', M(x.n), x.h == null ? '—' : M(x.h), x.a == null ? '—' : Math.round(x.a) + '%']),
+          ['Total', '', M(d.llegadas), d.horas_llegada == null ? '—' : M(d.horas_llegada), d.a_tiempo == null ? '—' : Math.round(d.a_tiempo) + '%'])
+      + tabla(['Courier', 'Envíos', '%', 'Pago → envío (días)'], CO.map(x => [esc(x.k), M(x.n), P(x.n, n), x.d == null ? '—' : M(x.d)]), ['Total', M(n), '100%', d.dias_envio == null ? '—' : M(d.dias_envio)]);
   }
 }
 window._daCargar = _daCargar;
@@ -43369,9 +43371,11 @@ function _camPopulateSelects() {
   if (motivo) {
     const prev = motivo.value;
     motivo.innerHTML = '<option value="">— Elegir —</option>';
-    mOpts('Motivo Cambio')
+    mOpts('Motivo Cambio').slice().sort((a, b) => (String(a).toUpperCase() === 'OTRO') - (String(b).toUpperCase() === 'OTRO'))   /* MOTIVO_CAMBIO_5DIC (Pablo) · «Otro» siempre al final */
       .forEach(v => { const o = document.createElement('option'); o.textContent = v; o.value = v; motivo.appendChild(o); });
     if (prev) motivo.value = prev;
+    if (!motivo._mot5dic) { motivo._mot5dic = 1; motivo.addEventListener('change', _camMotivoCambio); }
+    _camMotivoCambio();
   }
   // Forma pago diferencia
   const fpDif = document.getElementById('cam-fpago-dif');
@@ -43689,6 +43693,17 @@ function _camPintarDestino() {
    Tulula · 1er cambio gratis (solo el primer pedido de la clienta) y Tulula · error nuestro: el monto se guarda
    como costo de Tulula, no se le cobra; el de 1er cambio gratis se resta de la comisión, el de error suma a «Costo de cambios». */
 const CAM_ENVIO_TULULA = ['PRIMER_CAMBIO_GRATIS', 'ERROR_TULULA'];
+/* MOTIVO_CAMBIO_5DIC (Pablo) · error del operador o prenda defectuosa = error de la empresa: el envío lo paga Tulula
+   («Tulula · error nuestro») y su costo suma a «Errores propios» del Dashboard › Logística. «Otro» exige el detalle. */
+const CAM_MOTIVO_EMPRESA = ['ERROR DEL OPERADOR', 'PRENDA DEFECTUOSA'];
+function _camMotivoCambio(){
+  const m = String((document.getElementById('cam-motivo') || {}).value || '').toUpperCase();
+  const det = document.getElementById('cam-motivo-det'), lab = det && det.parentElement && det.parentElement.querySelector('label');
+  if (lab) lab.textContent = m === 'OTRO' ? 'Detalle *' : 'Detalle (opcional)';
+  if (det) det.placeholder = m === 'OTRO' ? 'Obligatorio: ¿cuál es el motivo?' : 'Detalles del motivo...';
+  const pg = document.getElementById('cam-envio-paga');
+  if (pg && CAM_MOTIVO_EMPRESA.includes(m) && pg.value !== 'ERROR_TULULA') { pg.value = 'ERROR_TULULA'; pg.dispatchEvent(new Event('change', { bubbles: true })); }
+}
 function _camEnvioCobrable() {
   const paga = (document.getElementById('cam-envio-paga') || {}).value || '';
   const env = parseFloat(document.getElementById('cam-envio')?.value) || 0;
@@ -44677,6 +44692,7 @@ async function camRegistrar() {
   if (!fpd)              { toast('La fecha de solicitud es obligatoria', 'err'); return; }
   if (!devueltas.length) { toast('Selecciona al menos una prenda a devolver', 'err'); return; }
   if (!nuevas.length)    { toast('Agrega al menos una prenda nueva', 'err'); return; }
+  if (String(getV('cam-motivo') || '').toUpperCase() === 'OTRO' && !String(getV('cam-motivo-det') || '').trim()) { toast('Motivo «Otro»: escribe el detalle', 'err'); try { document.getElementById('cam-motivo-det').focus(); } catch (_) {} return; }   /* MOTIVO_CAMBIO_5DIC */
 
   /* 10-nov (Pablo · CAM-0316, Mery Pilco) · la prenda nueva se guarda con su NOMBRE OFICIAL. Se eligió «PANTALON ATENAS BEIGE M»
      (color archivado) y el stock se movió en un SKU que ya no existe, mientras el Drive y el catálogo dicen BEIGE OSCURO.
