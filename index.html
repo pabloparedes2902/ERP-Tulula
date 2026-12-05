@@ -14939,11 +14939,11 @@ async function _daCargar(area){
   const M = x => Math.round(+x || 0).toLocaleString('es-PE'), S = x => 'S/ ' + M(x), P = (a, b) => b ? Math.round((+a || 0) / b * 100) + '%' : '—';
   const kpi = (t, v, tip) => '<div style="text-align:center;padding:10px 14px;min-width:120px"' + (tip ? ' title="' + tip + '"' : '') + '><div style="font-size:11px;font-weight:500;color:var(--mu);text-transform:uppercase">' + t + '</div><div style="font-size:22px;font-weight:600">' + v + '</div></div>';
   const tabla = (cab, filas, tot) => '<div class="tt-w" style="margin-top:12px"><table class="tt"><thead><tr>' + cab.map(c => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>' + filas.map(f => '<tr>' + f.map((c, i) => '<td' + (i === 0 ? ' style="font-weight:600"' : '') + '>' + c + '</td>').join('') + '</tr>').join('') + (tot ? '<tr data-fijo class="tt-tot">' + tot.map(c => '<td style="font-weight:600">' + c + '</td>').join('') + '</tr>' : '') + '</tbody></table></div>';
-  const tit = area === 'marketing' ? 'Marketing' : 'Logística';
+  const tit = area === 'marketing' ? 'Marketing' : area === 'produccion' ? 'Producción' : 'Logística';
   z.innerHTML = '<div class="card" style="margin-bottom:14px"><div class="ui-blo-h"><div class="ct" style="margin:0">' + tit + '</div></div><div id="da-cuerpo"><div class="ld"><div class="sp"></div>Cargando…</div></div></div>';
   let d;
   const _mkk = 'a|' + mk + '|' + area, _mm = (window._daMemo = window._daMemo || {})[_mkk];
-  try { if (_mm && Date.now() - _mm.t < 120000) d = _mm.d; else { if (!(await _egrListo())) throw new Error('Sin conexión con la base'); d = await window._egrRpc('dash_area', { p_mes: mk, p_area: area }); window._daMemo[_mkk] = { t: Date.now(), d: d }; } }
+  try { if (_mm && Date.now() - _mm.t < 120000) d = _mm.d; else { if (!(await _egrListo())) throw new Error('Sin conexión con la base'); d = area === 'produccion' ? await window._egrRpc('dash_produccion', { p_mes: mk }) : await window._egrRpc('dash_area', { p_mes: mk, p_area: area }); window._daMemo[_mkk] = { t: Date.now(), d: d }; } }
   catch (e) { const c = document.getElementById('da-cuerpo'); if (c) c.innerHTML = '<div class="empty">' + esc(e.message || e) + '</div>'; return; }
   if (window._dvArea !== area) return;
   const c = document.getElementById('da-cuerpo'); if (!c) return;
@@ -14958,6 +14958,17 @@ async function _daCargar(area){
       + tabla(['Inversión', 'Monto', '%'], (d.inv_det || []).map(x => [esc(x.k), M(x.m), P(x.m, inv)]), ['Total', M(inv), '100%'])
       + tabla(['Canal', 'Ventas', 'Clientas nuevas', 'Margen bruto', '% Margen'], CAN.map(x => [esc(x.k), M(x.v), M(x.nuevas), M(x.mg), P(x.mg, x.v)]),
           ['Total', M(d.ventas), M(d.nuevas), M(d.margen_bruto), P(d.margen_bruto, d.ventas)]);
+  } else if (area === 'produccion') {   /* DASH_PRODUCCION_5DIC (Pablo) · stock, top sin stock, fallas, órdenes atrasadas, meses de inventario, vigente vs antiguo */
+    const st = +d.stock || 0, mes = (+d.u90 || 0) / 3, TOP = d.top || [], ORD = d.ordenes || [], ANT = d.antiguos || [];
+    c.innerHTML = fila + kpi('Stock disponible', M(st), M(d.skus) + ' SKU con stock hoy')
+      + kpi('Top sin stock', M(d.top_sin) + ' de 20', 'De las 20 prendas más vendidas en 30 días, cuántas tienen alguna talla o color agotado (que sí se vendió en 90 días)')
+      + kpi('% Fallas', P(d.fallas, d.recibido), M(d.fallas) + ' fallas de ' + M(d.recibido) + ' prendas recibidas del taller en el mes')
+      + kpi('Órdenes atrasadas', M(d.atrasadas), 'Órdenes abiertas con la fecha proyectada vencida y menos del 95% recibido')
+      + kpi('Meses de inventario', mes ? (Math.round(st / mes * 10) / 10) : '—', 'Stock de hoy ÷ venta mensual promedio de los últimos 90 días')
+      + kpi('Vigente · antiguo', P(d.vigente, st) + ' · ' + P(d.antiguo, st), 'Vigente = diseños con venta en los últimos 60 días; antiguo = sin venta en 60 días') + '</div>'
+      + tabla(['Prenda top', 'Vendidas 30 días', 'Stock', 'Agotadas'], TOP.map(x => [esc(x.k), M(x.u30), M(x.st), '<span title="' + esc(x.ag || '') + '">' + M(x.n) + '</span>']))
+      + (ORD.length ? tabla(['Orden', 'Diseño', 'Fecha proyectada', 'Días de atraso', 'Recibido'], ORD.map(x => [esc(x.k), esc(x.d), esc(x.f), M(x.dias), M(x.rec) + ' de ' + M(x.prog) + ' · ' + P(x.rec, x.prog)])) : '')
+      + tabla(['Stock antiguo', 'Stock', 'Vendidas 90 días'], ANT.map(x => [esc(x.k), M(x.st), M(x.u90)]), ['Total antiguo', M(d.antiguo), '']);
   } else {
     const CO = d.couriers || [], n = +d.envios || 0, SL = d.sla || [];   /* SLA_ENTREGA_5DIC (Pablo) · a tiempo = pago → llegada en horas hábiles (L-V 8-17, S 8-13) según destino */
     c.innerHTML = fila + kpi('Envíos', M(n), 'Pedidos despachados en el mes')
@@ -14987,7 +14998,7 @@ function renderDash(r) {
     + '<span style="display:flex;align-items:center;gap:8px"><span class="ui-nota">Período</span>'
     +   '<select id="dash-periodo-global" onchange="onDashSelectorPrincipal(this.value)" style="'+_selSt+'">'+_gopts+'</select></span>'   /* 26-oct (Pablo) · un solo selector para todo el Dashboard */
     + '<span id="dash-areas" style="display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;width:max-content">'   /* DASH_VENTAS_MATRIZ_4DIC (Pablo) · un dashboard por área; mismo ancho */
-    +   [['gral','General'],['ventas','Ventas'],['marketing','Marketing'],['logistica','Logística']].map(a => '<button class="btn" data-area="' + a[0] + '" onclick="_dashArea(\'' + a[0] + '\')" style="text-align:center;white-space:nowrap">' + a[1] + '</button>').join('')
+    +   [['gral','General'],['ventas','Ventas'],['marketing','Marketing'],['logistica','Logística'],['produccion','Producción']].map(a => '<button class="btn" data-area="' + a[0] + '" onclick="_dashArea(\'' + a[0] + '\')" style="text-align:center;white-space:nowrap">' + a[1] + '</button>').join('')
     + '</span></div><div id="dash-area-ventas" style="display:none"></div>';
   setTimeout(function(){ try { _dashArea(window._dvArea || 'gral'); } catch(e){} }, 0);
   h += '<div id="dash-macro">'+renderMacroBand(_mk0)+'</div>';
